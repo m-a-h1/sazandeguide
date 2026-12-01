@@ -24,6 +24,8 @@ import type {
 } from '../types/app';
 import {
   computeDetailedExpenseTotal,
+  computeUnitPriceFromTotal,
+  formatPlainEditableNumber,
   getUnitPriceFieldLabel,
   UNIT_TYPE_OPTIONS,
   WEIGHT_UNIT_OPTIONS,
@@ -91,6 +93,8 @@ export function DetailedExpenseModal({
   const [quantityRaw, setQuantityRaw] = useState('');
   const [itemCountRaw, setItemCountRaw] = useState('');
   const [unitPriceRaw, setUnitPriceRaw] = useState('');
+  const [totalPriceRaw, setTotalPriceRaw] = useState('');
+  const [priceAnchor, setPriceAnchor] = useState<'unit' | 'total'>('unit');
   const [description, setDescription] = useState('');
   const [images, setImages] = useState<ExpenseImageAttachment[]>([]);
 
@@ -121,12 +125,26 @@ export function DetailedExpenseModal({
     setQuickTagError(null);
 
     if (initialExpense) {
+      const initUnitType = initialExpense.unitType ?? 'service';
+      const initUnitPrice =
+        typeof initialExpense.unitPrice === 'number'
+          ? initialExpense.unitPrice
+          : initialExpense.baseAmount;
+      const initTotal =
+        typeof initialExpense.baseAmount === 'number'
+          ? initialExpense.baseAmount
+          : computeDetailedExpenseTotal({
+              unitType: initUnitType,
+              quantity: initialExpense.quantity ?? null,
+              unitPrice: initUnitPrice,
+            });
+
       setTitle(initialExpense.title);
       setCategoryName(initialExpense.categoryName);
       setSubcategory(initialExpense.subcategory);
       setTagId(typeof initialExpense.tagId === 'number' ? initialExpense.tagId : null);
       setDateJalali(initialExpense.dateJalali);
-      setUnitType(initialExpense.unitType ?? 'service');
+      setUnitType(initUnitType);
       setWeightUnit(initialExpense.weightUnit ?? 'ton');
       setQuantityRaw(
         typeof initialExpense.quantity === 'number'
@@ -138,11 +156,11 @@ export function DetailedExpenseModal({
           ? String(initialExpense.itemCount)
           : ''
       );
-      setUnitPriceRaw(
-        typeof initialExpense.unitPrice === 'number'
-          ? String(initialExpense.unitPrice)
-          : String(initialExpense.baseAmount)
+      setUnitPriceRaw(formatPlainEditableNumber(initUnitPrice));
+      setTotalPriceRaw(
+        initTotal !== null ? formatPlainEditableNumber(initTotal) : ''
       );
+      setPriceAnchor('unit');
       setDescription(initialExpense.description ?? '');
       setImages(Array.isArray(initialExpense.images) ? initialExpense.images : []);
     } else {
@@ -156,6 +174,8 @@ export function DetailedExpenseModal({
       setQuantityRaw('');
       setItemCountRaw('');
       setUnitPriceRaw('');
+      setTotalPriceRaw('');
+      setPriceAnchor('unit');
       setDescription('');
       setImages([]);
     }
@@ -196,15 +216,140 @@ export function DetailedExpenseModal({
   const parsedUnitPrice = unitPriceRaw.trim()
     ? parseStrictNumericInput(unitPriceRaw)
     : null;
+  const parsedTotalPrice = totalPriceRaw.trim()
+    ? parseStrictNumericInput(totalPriceRaw)
+    : null;
 
-  const liveTotal =
-    parsedUnitPrice !== null
-      ? computeDetailedExpenseTotal({
-          unitType,
+  const isPartialDecimal = (raw: string) => /^\d+[.٫]$/.test(raw.trim());
+
+  const handleUnitTypeChange = (nextType: ExpenseUnitType) => {
+    setUnitType(nextType);
+    if (nextType === 'service') {
+      if (priceAnchor === 'total' && parsedTotalPrice !== null && parsedTotalPrice >= 0) {
+        const rounded = Math.round(parsedTotalPrice * 100) / 100;
+        setUnitPriceRaw(formatPlainEditableNumber(rounded));
+        setTotalPriceRaw(formatPlainEditableNumber(rounded));
+      } else if (parsedUnitPrice !== null && parsedUnitPrice >= 0) {
+        const rounded = Math.round(parsedUnitPrice * 100) / 100;
+        setUnitPriceRaw(formatPlainEditableNumber(rounded));
+        setTotalPriceRaw(formatPlainEditableNumber(rounded));
+      }
+      return;
+    }
+
+    if (parsedQuantity !== null && parsedQuantity > 0) {
+      if (priceAnchor === 'unit' && parsedUnitPrice !== null && parsedUnitPrice >= 0) {
+        const nextTotal = computeDetailedExpenseTotal({
+          unitType: nextType,
           quantity: parsedQuantity,
           unitPrice: parsedUnitPrice,
-        })
-      : null;
+        });
+        setTotalPriceRaw(nextTotal !== null ? formatPlainEditableNumber(nextTotal) : '');
+      } else if (priceAnchor === 'total' && parsedTotalPrice !== null && parsedTotalPrice >= 0) {
+        const nextUnit = computeUnitPriceFromTotal({
+          unitType: nextType,
+          quantity: parsedQuantity,
+          totalPrice: parsedTotalPrice,
+        });
+        setUnitPriceRaw(nextUnit !== null ? formatPlainEditableNumber(nextUnit) : '');
+      }
+    } else if (priceAnchor === 'unit') {
+      setTotalPriceRaw('');
+    } else {
+      setUnitPriceRaw('');
+    }
+  };
+
+  const handleQuantityChange = (rawValue: string) => {
+    const normalized = normalizeDigits(rawValue);
+    setQuantityRaw(normalized);
+
+    if (unitType === 'service') {
+      return;
+    }
+
+    const nextQty = normalized.trim() ? parseStrictNumericInput(normalized) : null;
+    if (nextQty !== null && nextQty > 0) {
+      if (priceAnchor === 'unit') {
+        if (parsedUnitPrice !== null && parsedUnitPrice >= 0) {
+          const nextTotal = computeDetailedExpenseTotal({
+            unitType,
+            quantity: nextQty,
+            unitPrice: parsedUnitPrice,
+          });
+          setTotalPriceRaw(nextTotal !== null ? formatPlainEditableNumber(nextTotal) : '');
+        }
+      } else if (parsedTotalPrice !== null && parsedTotalPrice >= 0) {
+        const nextUnit = computeUnitPriceFromTotal({
+          unitType,
+          quantity: nextQty,
+          totalPrice: parsedTotalPrice,
+        });
+        setUnitPriceRaw(nextUnit !== null ? formatPlainEditableNumber(nextUnit) : '');
+      }
+    } else if (!isPartialDecimal(normalized)) {
+      if (priceAnchor === 'unit') {
+        setTotalPriceRaw('');
+      } else {
+        setUnitPriceRaw('');
+      }
+    }
+  };
+
+  const handleUnitPriceChange = (rawValue: string) => {
+    const normalized = normalizeDigits(rawValue);
+    setUnitPriceRaw(normalized);
+    setPriceAnchor('unit');
+
+    const nextUnit = normalized.trim() ? parseStrictNumericInput(normalized) : null;
+    if (nextUnit !== null && nextUnit >= 0) {
+      const nextTotal = computeDetailedExpenseTotal({
+        unitType,
+        quantity: parsedQuantity,
+        unitPrice: nextUnit,
+      });
+      setTotalPriceRaw(nextTotal !== null ? formatPlainEditableNumber(nextTotal) : '');
+    } else if (!isPartialDecimal(normalized)) {
+      setTotalPriceRaw('');
+    }
+  };
+
+  const handleTotalPriceChange = (rawValue: string) => {
+    const normalized = normalizeDigits(rawValue);
+    setTotalPriceRaw(normalized);
+    setPriceAnchor('total');
+
+    const nextTotal = normalized.trim() ? parseStrictNumericInput(normalized) : null;
+    if (nextTotal !== null && nextTotal >= 0) {
+      const nextUnit = computeUnitPriceFromTotal({
+        unitType,
+        quantity: parsedQuantity,
+        totalPrice: nextTotal,
+      });
+      setUnitPriceRaw(nextUnit !== null ? formatPlainEditableNumber(nextUnit) : '');
+    } else if (!isPartialDecimal(normalized)) {
+      setUnitPriceRaw('');
+    }
+  };
+
+  const liveTotal =
+    unitType === 'service'
+      ? parsedUnitPrice !== null
+        ? computeDetailedExpenseTotal({
+            unitType,
+            quantity: parsedQuantity,
+            unitPrice: parsedUnitPrice,
+          })
+        : null
+      : priceAnchor === 'total' && parsedTotalPrice !== null && parsedTotalPrice >= 0
+        ? Math.round(parsedTotalPrice * 100) / 100
+        : parsedUnitPrice !== null
+          ? computeDetailedExpenseTotal({
+              unitType,
+              quantity: parsedQuantity,
+              unitPrice: parsedUnitPrice,
+            })
+          : null;
 
   const handleCloseWithCleanup = () => {
     const unsavedKeys = [...sessionUploadedKeysRef.current];
@@ -372,15 +517,6 @@ export function DetailedExpenseModal({
       return;
     }
 
-    if (parsedUnitPrice === null || parsedUnitPrice < 0) {
-      setError(
-        unitType === 'service'
-          ? 'مبلغ کل خدمت باید عددی معتبر و غیرمنفی باشد.'
-          : 'قیمت واحد باید عددی معتبر و غیرمنفی باشد.'
-      );
-      return;
-    }
-
     let finalQty: number | null = null;
     if (quantityRaw.trim()) {
       if (parsedQuantity === null || parsedQuantity <= 0) {
@@ -412,10 +548,44 @@ export function DetailedExpenseModal({
       finalItemCount = parsedItemCount;
     }
 
+    let finalUnitPrice: number | null = null;
+    if (unitType === 'service') {
+      if (parsedUnitPrice === null || parsedUnitPrice < 0) {
+        setError('مبلغ کل خدمت باید عددی معتبر و غیرمنفی باشد.');
+        return;
+      }
+      finalUnitPrice = parsedUnitPrice;
+    } else if (priceAnchor === 'total') {
+      if (parsedTotalPrice !== null && parsedTotalPrice >= 0) {
+        finalUnitPrice = computeUnitPriceFromTotal({
+          unitType,
+          quantity: finalQty,
+          totalPrice: parsedTotalPrice,
+        });
+      } else if (parsedUnitPrice !== null && parsedUnitPrice >= 0) {
+        finalUnitPrice = parsedUnitPrice;
+      }
+    } else {
+      if (parsedUnitPrice !== null && parsedUnitPrice >= 0) {
+        finalUnitPrice = parsedUnitPrice;
+      } else if (parsedTotalPrice !== null && parsedTotalPrice >= 0) {
+        finalUnitPrice = computeUnitPriceFromTotal({
+          unitType,
+          quantity: finalQty,
+          totalPrice: parsedTotalPrice,
+        });
+      }
+    }
+
+    if (finalUnitPrice === null || finalUnitPrice < 0) {
+      setError('لطفاً قیمت واحد یا مبلغ کل را به‌صورت عددی معتبر و غیرمنفی وارد کنید.');
+      return;
+    }
+
     const computedTotal = computeDetailedExpenseTotal({
       unitType,
       quantity: finalQty,
-      unitPrice: parsedUnitPrice,
+      unitPrice: finalUnitPrice,
     });
 
     if (computedTotal === null) {
@@ -435,7 +605,7 @@ export function DetailedExpenseModal({
       quantity: finalQty,
       itemCount: finalItemCount,
       weightUnit: unitType === 'weight' ? weightUnit : null,
-      unitPrice: parsedUnitPrice,
+      unitPrice: finalUnitPrice,
       baseAmount: computedTotal,
       description: description.trim(),
       images,
@@ -474,6 +644,8 @@ export function DetailedExpenseModal({
     unitType,
     unitType === 'weight' ? weightUnit : null
   )} (${currency === 'تعیین‌نشده' ? 'مبلغ عددی' : currency})`;
+
+  const totalPriceLabel = `مبلغ کل (${currency === 'تعیین‌نشده' ? 'مبلغ عددی' : currency})`;
 
   return (
     <div
@@ -695,7 +867,7 @@ export function DetailedExpenseModal({
               <span className="text-xs text-slate-500">
                 {unitType === 'service'
                   ? 'در حالت خدمات، قیمت واردشده به‌عنوان مبلغ کل ثبت می‌شود.'
-                  : 'مبلغ کل به‌طور خودکار از ضرب مقدار در قیمت واحد محاسبه می‌شود.'}
+                  : 'با وارد کردن مقدار، می‌توانید «قیمت واحد» یا «مبلغ کل» را وارد کنید تا فیلد دیگر خودکار محاسبه شود.'}
               </span>
             </div>
 
@@ -712,7 +884,7 @@ export function DetailedExpenseModal({
                     type="button"
                     role="radio"
                     aria-checked={active}
-                    onClick={() => setUnitType(opt.value)}
+                    onClick={() => handleUnitTypeChange(opt.value)}
                     className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                       active
                         ? 'border-slate-900 bg-slate-900 text-white'
@@ -753,101 +925,230 @@ export function DetailedExpenseModal({
               </div>
             )}
 
-            {/* Quantity, Optional Weight Item Count & Unit Price Inputs */}
-            <div
-              className={`grid grid-cols-1 gap-4 pt-1 ${
-                unitType === 'weight' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
-              }`}
-            >
-              <div>
-                <label
-                  htmlFor="det-quantity"
-                  className="block text-sm font-medium text-slate-700"
-                >
-                  {quantityLabel}{' '}
-                  {unitType !== 'service' && (
-                    <span className="text-red-600">*</span>
-                  )}
-                </label>
-                <input
-                  id="det-quantity"
-                  type="text"
-                  inputMode="decimal"
-                  value={quantityRaw}
-                  onChange={(e) =>
-                    setQuantityRaw(normalizeDigits(e.target.value))
-                  }
-                  placeholder={quantityPlaceholder}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
-                />
-                {unitType === 'service' && (
-                  <p className="mt-1 text-[11px] text-slate-500">
-                    اختیاری؛ فقط برای ثبت تعداد دفعات و تأثیری بر مبلغ کل ندارد.
-                  </p>
-                )}
-              </div>
-
-              {unitType === 'weight' && (
+            {/* Quantity, Optional Weight Item Count, Unit Price & Total Price Inputs */}
+            {unitType === 'service' ? (
+              <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-2">
                 <div>
                   <label
-                    htmlFor="det-weight-item-count"
+                    htmlFor="det-quantity"
                     className="block text-sm font-medium text-slate-700"
                   >
-                    تعداد (اختیاری)
+                    {quantityLabel}
                   </label>
                   <input
-                    id="det-weight-item-count"
+                    id="det-quantity"
                     type="text"
                     inputMode="decimal"
-                    value={itemCountRaw}
-                    onChange={(e) =>
-                      setItemCountRaw(normalizeDigits(e.target.value))
-                    }
-                    placeholder="اختیاری (مثال: ۲۰)"
+                    value={quantityRaw}
+                    onChange={(e) => handleQuantityChange(e.target.value)}
+                    placeholder={quantityPlaceholder}
                     className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
                   />
                   <p className="mt-1 text-[11px] text-slate-500">
-                    اختیاری؛ برای ثبت تعداد شاخه، کیسه یا بسته (تأثیری بر مبلغ کل ندارد).
+                    اختیاری؛ فقط برای ثبت تعداد دفعات و تأثیری بر مبلغ کل ندارد.
                   </p>
                 </div>
-              )}
 
-              <div>
-                <label
-                  htmlFor="det-unit-price"
-                  className="block text-sm font-medium text-slate-700"
+                <div>
+                  <label
+                    htmlFor="det-unit-price"
+                    className="block text-sm font-medium text-slate-700"
+                  >
+                    {unitPriceLabel} <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    id="det-unit-price"
+                    type="text"
+                    inputMode="decimal"
+                    value={unitPriceRaw}
+                    onChange={(e) => handleUnitPriceChange(e.target.value)}
+                    placeholder="مثال: ۸۵۰۰۰۰۰۰"
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
+                  />
+                  {parsedUnitPrice !== null && (
+                    <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                      {formatCurrencyValue(parsedUnitPrice, currency)}
+                    </p>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4 pt-1">
+                <div
+                  className={`grid grid-cols-1 gap-4 ${
+                    unitType === 'weight' ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+                  }`}
                 >
-                  {unitPriceLabel} <span className="text-red-600">*</span>
-                </label>
-                <input
-                  id="det-unit-price"
-                  type="text"
-                  inputMode="decimal"
-                  value={unitPriceRaw}
-                  onChange={(e) =>
-                    setUnitPriceRaw(normalizeDigits(e.target.value))
-                  }
-                  placeholder={
-                    unitType === 'service'
-                      ? 'مثال: ۸۵۰۰۰۰۰۰'
-                      : 'مثال: ۳۸۰۰۰۰۰۰'
-                  }
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
-                />
-                {parsedUnitPrice !== null && (
-                  <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
-                    {formatCurrencyValue(parsedUnitPrice, currency)}
-                  </p>
+                  <div>
+                    <label
+                      htmlFor="det-quantity"
+                      className="block text-sm font-medium text-slate-700"
+                    >
+                      {quantityLabel} <span className="text-red-600">*</span>
+                    </label>
+                    <input
+                      id="det-quantity"
+                      type="text"
+                      inputMode="decimal"
+                      value={quantityRaw}
+                      onChange={(e) => handleQuantityChange(e.target.value)}
+                      placeholder={quantityPlaceholder}
+                      className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
+                    />
+                  </div>
+
+                  {unitType === 'weight' && (
+                    <div>
+                      <label
+                        htmlFor="det-weight-item-count"
+                        className="block text-sm font-medium text-slate-700"
+                      >
+                        تعداد (اختیاری)
+                      </label>
+                      <input
+                        id="det-weight-item-count"
+                        type="text"
+                        inputMode="decimal"
+                        value={itemCountRaw}
+                        onChange={(e) =>
+                          setItemCountRaw(normalizeDigits(e.target.value))
+                        }
+                        placeholder="اختیاری (مثال: ۲۰)"
+                        className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
+                      />
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        اختیاری؛ برای ثبت تعداد شاخه، کیسه یا بسته (تأثیری بر مبلغ کل ندارد).
+                      </p>
+                    </div>
+                  )}
+
+                  {unitType !== 'weight' && (
+                    <>
+                      <div>
+                        <label
+                          htmlFor="det-unit-price"
+                          className="block text-sm font-medium text-slate-700"
+                        >
+                          {unitPriceLabel} <span className="text-red-600">*</span>
+                        </label>
+                        <input
+                          id="det-unit-price"
+                          type="text"
+                          inputMode="decimal"
+                          value={unitPriceRaw}
+                          onChange={(e) => handleUnitPriceChange(e.target.value)}
+                          placeholder="مثال: ۳۸۰۰۰۰۰۰"
+                          className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
+                        />
+                        {parsedUnitPrice !== null && (
+                          <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                            {formatCurrencyValue(parsedUnitPrice, currency)}
+                            {priceAnchor === 'total' &&
+                              parsedQuantity !== null &&
+                              parsedQuantity > 0 &&
+                              ' · از مبلغ کل'}
+                          </p>
+                        )}
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="det-total-price"
+                          className="block text-sm font-medium text-slate-700"
+                        >
+                          {totalPriceLabel} <span className="text-red-600">*</span>
+                        </label>
+                        <input
+                          id="det-total-price"
+                          type="text"
+                          inputMode="decimal"
+                          value={totalPriceRaw}
+                          onChange={(e) => handleTotalPriceChange(e.target.value)}
+                          placeholder="مثال: ۱۵۲۰۰۰۰۰۰"
+                          className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
+                        />
+                        {parsedTotalPrice !== null && (
+                          <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                            {formatCurrencyValue(parsedTotalPrice, currency)}
+                            {priceAnchor === 'unit' &&
+                              parsedQuantity !== null &&
+                              parsedQuantity > 0 &&
+                              ' · از قیمت واحد'}
+                          </p>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {unitType === 'weight' && (
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="det-unit-price"
+                        className="block text-sm font-medium text-slate-700"
+                      >
+                        {unitPriceLabel} <span className="text-red-600">*</span>
+                      </label>
+                      <input
+                        id="det-unit-price"
+                        type="text"
+                        inputMode="decimal"
+                        value={unitPriceRaw}
+                        onChange={(e) => handleUnitPriceChange(e.target.value)}
+                        placeholder="مثال: ۳۸۰۰۰۰۰۰"
+                        className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
+                      />
+                      {parsedUnitPrice !== null && (
+                        <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                          {formatCurrencyValue(parsedUnitPrice, currency)}
+                          {priceAnchor === 'total' &&
+                            parsedQuantity !== null &&
+                            parsedQuantity > 0 &&
+                            ' · محاسبه‌شده از مبلغ کل'}
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="det-total-price"
+                        className="block text-sm font-medium text-slate-700"
+                      >
+                        {totalPriceLabel} <span className="text-red-600">*</span>
+                      </label>
+                      <input
+                        id="det-total-price"
+                        type="text"
+                        inputMode="decimal"
+                        value={totalPriceRaw}
+                        onChange={(e) => handleTotalPriceChange(e.target.value)}
+                        placeholder="مثال: ۹۵۰۰۰۰۰۰"
+                        className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
+                      />
+                      {parsedTotalPrice !== null && (
+                        <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                          {formatCurrencyValue(parsedTotalPrice, currency)}
+                          {priceAnchor === 'unit' &&
+                            parsedQuantity !== null &&
+                            parsedQuantity > 0 &&
+                            ' · محاسبه‌شده از قیمت واحد'}
+                        </p>
+                      )}
+                    </div>
+                  </div>
                 )}
               </div>
-            </div>
+            )}
 
             {/* Live Computed Total Bar */}
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-4 py-3 text-sm tabular-nums">
               <div className="text-xs font-medium text-sky-900">
                 {unitType === 'service'
                   ? 'مبلغ کل خدمت (مبنای محاسبه در گزارش‌ها):'
-                  : 'مبلغ کل محاسبه‌شده (مقدار × قیمت واحد):'}
+                  : priceAnchor === 'total'
+                    ? 'مبلغ کل ثبت‌شونده (قیمت واحد = مبلغ کل ÷ مقدار):'
+                    : 'مبلغ کل محاسبه‌شده (مقدار × قیمت واحد):'}
               </div>
               <div className="text-base font-extrabold text-sky-950">
                 {liveTotal !== null

@@ -116,6 +116,60 @@ export function computeDetailedExpenseTotal(input: {
   return Math.round(input.quantity * input.unitPrice * 100) / 100;
 }
 
+/**
+ * Formats a finite number as an editable plain ASCII numeric string
+ * without grouping separators or scientific notation.
+ */
+export function formatPlainEditableNumber(value: number): string {
+  if (!Number.isFinite(value)) return '';
+  const cleaned = Object.is(value, -0) ? 0 : value;
+  const fixed = Number(cleaned.toFixed(6));
+  if (Math.abs(fixed) < 1e-6) return '0';
+  return fixed.toLocaleString('en-US', {
+    useGrouping: false,
+    maximumFractionDigits: 6,
+  });
+}
+
+/**
+ * Inverse calculation for bidirectional price entry:
+ * Given quantity and totalPrice, computes the matching unitPrice while
+ * picking the cleanest decimal precision (0, 2, 4, or 6 decimals) that
+ * round-trips accurately through computeDetailedExpenseTotal.
+ */
+export function computeUnitPriceFromTotal(input: {
+  unitType: ExpenseUnitType;
+  quantity: number | null;
+  totalPrice: number;
+}): number | null {
+  if (!Number.isFinite(input.totalPrice) || input.totalPrice < 0) {
+    return null;
+  }
+  if (input.unitType === 'service') {
+    return Math.round(input.totalPrice * 100) / 100;
+  }
+  if (
+    typeof input.quantity !== 'number' ||
+    !Number.isFinite(input.quantity) ||
+    input.quantity <= 0
+  ) {
+    return null;
+  }
+
+  const targetTotal = Math.round(input.totalPrice * 100) / 100;
+  const raw = input.totalPrice / input.quantity;
+  if (!Number.isFinite(raw) || raw < 0) return null;
+
+  for (const decimals of [0, 2, 4, 6]) {
+    const candidate = Number(raw.toFixed(decimals));
+    const roundTripped = Math.round(input.quantity * candidate * 100) / 100;
+    if (roundTripped === targetTotal) {
+      return candidate;
+    }
+  }
+  return Number(raw.toFixed(6));
+}
+
 export interface ValidatedDetailedExpenseFields {
   entryMode: 'detailed';
   unitType: ExpenseUnitType;

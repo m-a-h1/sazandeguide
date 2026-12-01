@@ -4,10 +4,12 @@ import type { ExpenseItem, ExpenseTag } from '../types/app';
 import {
   aggregateDetailedCategorySummaries,
   computeDetailedExpenseTotal,
+  computeUnitPriceFromTotal,
   computeWeightedTagPriceSummary,
   formatAggregatedWeight,
   formatDetailedCalculationSummary,
   formatDetailedQuantity,
+  formatPlainEditableNumber,
   groupDetailedExpensesByTag,
   isDetailedExpense,
   validateDetailedExpenseInput,
@@ -486,3 +488,58 @@ test('Weight detailed entries accept optional itemCount without altering weight 
     '۲٫۵ تن × ۴۰٬۰۰۰٬۰۰۰ تومان (۴۰ عدد)'
   );
 });
+
+test('computeUnitPriceFromTotal derives unit price accurately from total price and round-trips through computeDetailedExpenseTotal', () => {
+  // Exact weight division
+  const unitWeight = computeUnitPriceFromTotal({
+    unitType: 'weight',
+    quantity: 2.5,
+    totalPrice: 100000000,
+  });
+  assert.equal(unitWeight, 40000000);
+  assert.equal(formatPlainEditableNumber(unitWeight!), '40000000');
+
+  // Count division
+  const unitCount = computeUnitPriceFromTotal({
+    unitType: 'count',
+    quantity: 40,
+    totalPrice: 10000000,
+  });
+  assert.equal(unitCount, 250000);
+
+  // Meter division with decimal result
+  const unitMeter = computeUnitPriceFromTotal({
+    unitType: 'meter',
+    quantity: 8,
+    totalPrice: 100,
+  });
+  assert.equal(unitMeter, 12.5);
+  assert.equal(formatPlainEditableNumber(unitMeter!), '12.5');
+
+  // Repeating decimal preserves round-trip exactness when multiplied back by quantity
+  const repeatingUnit = computeUnitPriceFromTotal({
+    unitType: 'weight',
+    quantity: 3,
+    totalPrice: 100000000,
+  });
+  assert.ok(repeatingUnit !== null);
+  assert.equal(
+    computeDetailedExpenseTotal({
+      unitType: 'weight',
+      quantity: 3,
+      unitPrice: repeatingUnit!,
+    }),
+    100000000
+  );
+
+  // Missing quantity for non-service returns null
+  assert.equal(
+    computeUnitPriceFromTotal({
+      unitType: 'meter',
+      quantity: null,
+      totalPrice: 500000,
+    }),
+    null
+  );
+});
+
