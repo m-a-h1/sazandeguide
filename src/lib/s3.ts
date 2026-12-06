@@ -90,7 +90,11 @@ export async function signKey(key: string, expiresIn = signedUrlTTL): Promise<st
     Key: key,
   });
 
-  return getSignedUrl(s3, command, { expiresIn });
+  return getSignedUrl(
+    s3 as unknown as Parameters<typeof getSignedUrl>[0],
+    command as unknown as Parameters<typeof getSignedUrl>[1],
+    { expiresIn },
+  );
 }
 
 /**

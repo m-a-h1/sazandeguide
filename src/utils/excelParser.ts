@@ -1,6 +1,20 @@
 import * as XLSX from 'xlsx';
-import type { ExpenseItem, PricingVersion, ProjectCurrency, VersionItemSnapshot } from '../types/app';
-import { normalizeDigits, parseJalaliDate } from './jalali';
+import type {
+  ExpenseItem,
+  ExpenseTag,
+  PricingVersion,
+  ProjectCurrency,
+  VersionItemSnapshot,
+} from '../types/app';
+import {
+  aggregateDetailedCategorySummaries,
+  formatAggregatedWeight,
+  getUnitTypeLabel,
+  groupDetailedExpensesByTag,
+  isDetailedExpense,
+} from './detailedExpense';
+import { getTodayJalali, normalizeDigits, parseJalaliDate } from './jalali';
+import { formatNumberFa } from './pricing';
 
 export const EXCEL_STANDARD_HEADERS = [
   'دسته اصلی',
@@ -715,3 +729,459 @@ export function createProjectExportWorkbook(params: {
   const out = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
   return new Uint8Array(out);
 }
+
+function getDetailedMeasurementUnitLabel(item: ExpenseItem): string {
+  switch (item.unitType) {
+    case 'weight':
+      return item.weightUnit === 'ton' ? 'تن' : 'کیلوگرم';
+    case 'meter':
+      return 'متر';
+    case 'count':
+      return 'عدد';
+    case 'service':
+      return 'خدمت';
+    default:
+      return '—';
+  }
+}
+
+export interface DetailedExcelExportParams {
+  projectName: string;
+  currency: ProjectCurrency;
+  areaSqm?: number | null;
+  usefulAreaSqm?: number | null;
+  items: ExpenseItem[];
+  allProjectExpenses?: ExpenseItem[];
+  tags: ExpenseTag[];
+  filterLabel?: string;
+}
+
+export function createDetailedExpensesExportWorkbook(
+  params: DetailedExcelExportParams
+): Uint8Array {
+  const {
+    projectName,
+    currency,
+    areaSqm = null,
+    usefulAreaSqm = null,
+    items,
+    allProjectExpenses,
+    tags,
+    filterLabel = 'همهٔ ردیف‌های جزئی',
+  } = params;
+
+  const grouped = groupDetailedExpensesByTag(items, tags, currency);
+  const tagGroups = [...grouped.tagGroups].sort(
+    (a, b) => b.totalBaseAmount - a.totalBaseAmount
+  );
+  const untaggedItems = grouped.untaggedItems;
+
+  const rows: (string | number)[][] = [
+    [
+      'پروژه',
+      projectName,
+      'گزارش',
+      'جزئیات هزینه‌ها و جمع برچسب‌ها',
+      'محدوده خروجی',
+      filterLabel,
+      'واحد پول',
+      currency,
+      'تاریخ خروجی',
+      getTodayJalali(),
+    ],
+    [],
+    [
+      'ردیف',
+      'برچسب',
+      'عنوان هزینه',
+      'دسته اصلی',
+      'زیردسته / بخش',
+      'تاریخ',
+      'نوع واحد',
+      'مقدار / وزن / متراژ',
+      'واحد اندازه‌گیری',
+      'تعداد اقلام (وزنی)',
+      'قیمت واحد',
+      'مبلغ کل',
+      'تعداد تصاویر',
+      'توضیحات',
+    ],
+  ];
+
+  let rowIndex = 1;
+  let totalWeightKg = 0;
+  let totalMeters = 0;
+  let totalCountItems = 0;
+  let totalWeightItemCount = 0;
+  let serviceCount = 0;
+  let totalPhotos = 0;
+  let totalDetailedAmount = 0;
+
+  const pushItemRow = (item: ExpenseItem, tagLabel: string) => {
+    const imgsCount = Array.isArray(item.images) ? item.images.length : 0;
+    const weightItemCount =
+      item.unitType === 'weight' &&
+      typeof item.itemCount === 'number' &&
+      Number.isFinite(item.itemCount) &&
+      item.itemCount > 0
+        ? item.itemCount
+        : '';
+
+    if (item.unitType === 'weight' && typeof item.quantity === 'number') {
+      totalWeightKg +=
+        item.weightUnit === 'ton' ? item.quantity * 1000 : item.quantity;
+    } else if (item.unitType === 'meter' && typeof item.quantity === 'number') {
+      totalMeters += item.quantity;
+    } else if (item.unitType === 'count' && typeof item.quantity === 'number') {
+      totalCountItems += item.quantity;
+    } else if (item.unitType === 'service') {
+      serviceCount += 1;
+    }
+
+    if (typeof weightItemCount === 'number') {
+      totalWeightItemCount += weightItemCount;
+    }
+
+    totalPhotos += imgsCount;
+    totalDetailedAmount += item.baseAmount;
+
+    const unitPriceCell =
+      item.unitType === 'service'
+        ? item.baseAmount
+        : typeof item.unitPrice === 'number'
+          ? item.unitPrice
+          : item.baseAmount;
+
+    rows.push([
+      rowIndex++,
+      tagLabel,
+      item.title,
+      item.categoryName,
+      item.subcategory || '—',
+      item.dateJalali,
+      getUnitTypeLabel(item.unitType),
+      typeof item.quantity === 'number' ? item.quantity : '',
+      getDetailedMeasurementUnitLabel(item),
+      weightItemCount,
+      unitPriceCell,
+      item.baseAmount,
+      imgsCount,
+      item.description || '',
+    ]);
+  };
+
+  for (const group of tagGroups) {
+    let groupWeightItemCount = 0;
+    const unitTypesInGroup = new Set<string>();
+
+    for (const item of group.items) {
+      pushItemRow(item, group.tagName);
+      if (item.unitType) unitTypesInGroup.add(item.unitType);
+      if (
+        item.unitType === 'weight' &&
+        typeof item.itemCount === 'number' &&
+        Number.isFinite(item.itemCount) &&
+        item.itemCount > 0
+      ) {
+        groupWeightItemCount += item.itemCount;
+      }
+    }
+
+    const groupUnitTypeLabel =
+      unitTypesInGroup.size === 1
+        ? getUnitTypeLabel(group.items[0]?.unitType)
+        : 'ترکیبی';
+
+    const groupQuantityCell: string | number =
+      group.weightedPrice.isQuantityWeighted &&
+      group.weightedPrice.totalNormalizedQuantity !== null
+        ? Number(group.weightedPrice.totalNormalizedQuantity.toFixed(3))
+        : group.quantitySummary;
+
+    const groupMeasurementUnitCell =
+      group.weightedPrice.isQuantityWeighted && group.weightedPrice.unitLabel
+        ? group.weightedPrice.unitLabel
+        : '';
+
+    const groupAvgPriceCell: string | number =
+      group.weightedPrice.averageBasePrice !== null
+        ? Number(group.weightedPrice.averageBasePrice.toFixed(2))
+        : '';
+
+    const groupNote =
+      group.weightedPrice.averageBasePrice !== null
+        ? group.weightedPrice.isQuantityWeighted
+          ? 'میانگین وزنی قیمت واحد بر اساس مقدار'
+          : 'میانگین قیمت بر اساس تعداد ردیف'
+        : '';
+
+    rows.push([
+      'جمع برچسب',
+      group.tagName,
+      `جمع برچسب «${group.tagName}» (${group.entryCount} ردیف)`,
+      group.categoriesLabel,
+      '—',
+      group.latestDateJalali || '—',
+      groupUnitTypeLabel,
+      groupQuantityCell,
+      groupMeasurementUnitCell,
+      groupWeightItemCount > 0 ? Number(groupWeightItemCount.toFixed(2)) : '',
+      groupAvgPriceCell,
+      group.totalBaseAmount,
+      group.photoCount,
+      groupNote,
+    ]);
+  }
+
+  if (untaggedItems.length > 0) {
+    let untaggedBase = 0;
+    let untaggedPhotos = 0;
+    let untaggedWeightKg = 0;
+    let untaggedMeters = 0;
+    let untaggedCount = 0;
+    let untaggedServices = 0;
+    let untaggedWeightItemCount = 0;
+
+    for (const item of untaggedItems) {
+      pushItemRow(item, 'بدون برچسب');
+      untaggedBase += item.baseAmount;
+      untaggedPhotos += Array.isArray(item.images) ? item.images.length : 0;
+      if (item.unitType === 'weight' && typeof item.quantity === 'number') {
+        untaggedWeightKg +=
+          item.weightUnit === 'ton' ? item.quantity * 1000 : item.quantity;
+        if (typeof item.itemCount === 'number' && item.itemCount > 0) {
+          untaggedWeightItemCount += item.itemCount;
+        }
+      } else if (item.unitType === 'meter' && typeof item.quantity === 'number') {
+        untaggedMeters += item.quantity;
+      } else if (item.unitType === 'count' && typeof item.quantity === 'number') {
+        untaggedCount += item.quantity;
+      } else if (item.unitType === 'service') {
+        untaggedServices += 1;
+      }
+    }
+
+    if (tagGroups.length > 0) {
+      const untaggedMetricParts: string[] = [];
+      if (untaggedWeightKg > 0) {
+        untaggedMetricParts.push(formatAggregatedWeight(untaggedWeightKg));
+      }
+      if (untaggedMeters > 0) {
+        untaggedMetricParts.push(
+          `${formatNumberFa(untaggedMeters, { maxDecimals: 2 })} متر`
+        );
+      }
+      if (untaggedCount > 0) {
+        untaggedMetricParts.push(
+          `${formatNumberFa(untaggedCount, { maxDecimals: 2 })} عدد`
+        );
+      }
+      if (untaggedServices > 0) {
+        untaggedMetricParts.push(`${formatNumberFa(untaggedServices)} خدمت`);
+      }
+
+      rows.push([
+        'جمع بدون برچسب',
+        'بدون برچسب',
+        `جمع ردیف‌های بدون برچسب (${untaggedItems.length} ردیف)`,
+        '—',
+        '—',
+        '—',
+        '—',
+        '',
+        untaggedMetricParts.join(' / ') || '—',
+        untaggedWeightItemCount > 0
+          ? Number(untaggedWeightItemCount.toFixed(2))
+          : '',
+        '',
+        untaggedBase,
+        untaggedPhotos,
+        '',
+      ]);
+    }
+  }
+
+  const grandMetricParts: string[] = [];
+  if (totalWeightKg > 0) {
+    grandMetricParts.push(formatAggregatedWeight(totalWeightKg));
+  }
+  if (totalMeters > 0) {
+    grandMetricParts.push(`${formatNumberFa(totalMeters, { maxDecimals: 2 })} متر`);
+  }
+  if (totalCountItems > 0) {
+    grandMetricParts.push(
+      `${formatNumberFa(totalCountItems, { maxDecimals: 2 })} عدد`
+    );
+  }
+  if (serviceCount > 0) {
+    grandMetricParts.push(`${formatNumberFa(serviceCount)} خدمت`);
+  }
+
+  rows.push([
+    'جمع کل',
+    '',
+    `جمع کل ردیف‌های جزئی (${items.length} ردیف)`,
+    '',
+    '',
+    '',
+    '',
+    '',
+    grandMetricParts.join(' / ') || '—',
+    totalWeightItemCount > 0 ? Number(totalWeightItemCount.toFixed(2)) : '',
+    '',
+    totalDetailedAmount,
+    totalPhotos,
+    '',
+  ]);
+
+  // Small General Report at the end
+  rows.push([]);
+  rows.push([]);
+  rows.push(['گزارش کلی خلاصه (متریک‌ها و دسته‌بندی‌ها)']);
+  rows.push(['شاخص / متریک', 'مقدار', 'واحد']);
+  rows.push(['تعداد کل ردیف‌های جزئی', items.length, 'ردیف']);
+  rows.push(['تعداد گروه‌های برچسب', tagGroups.length, 'برچسب']);
+  rows.push([
+    'مجموع وزن کل (کیلوگرم)',
+    Number(totalWeightKg.toFixed(3)),
+    'کیلوگرم',
+  ]);
+  if (totalWeightKg >= 1000) {
+    rows.push([
+      'مجموع وزن کل (تن)',
+      Number((totalWeightKg / 1000).toFixed(3)),
+      'تن',
+    ]);
+  }
+  rows.push(['مجموع متراژ کل', Number(totalMeters.toFixed(2)), 'متر']);
+  rows.push([
+    'مجموع تعداد (واحد تعدادی)',
+    Number(totalCountItems.toFixed(2)),
+    'عدد',
+  ]);
+  if (totalWeightItemCount > 0) {
+    rows.push([
+      'مجموع تعداد اقلام تکمیلی (ردیف‌های وزنی)',
+      Number(totalWeightItemCount.toFixed(2)),
+      'عدد',
+    ]);
+  }
+  rows.push(['تعداد ردیف‌های خدمات', serviceCount, 'خدمت']);
+  rows.push(['تعداد تصاویر پیوست‌شده', totalPhotos, 'تصویر']);
+  rows.push(['جمع کل هزینه‌های جزئی', totalDetailedAmount, currency]);
+
+  if (typeof areaSqm === 'number' && areaSqm > 0) {
+    rows.push([
+      `سرانه هزینه جزئی هر مترمربع زیربنای کل (${areaSqm} مترمربع)`,
+      Math.round(totalDetailedAmount / areaSqm),
+      currency,
+    ]);
+  }
+  if (typeof usefulAreaSqm === 'number' && usefulAreaSqm > 0) {
+    rows.push([
+      `سرانه هزینه جزئی هر مترمربع زیربنای مفید (${usefulAreaSqm} مترمربع)`,
+      Math.round(totalDetailedAmount / usefulAreaSqm),
+      currency,
+    ]);
+  }
+
+  if (Array.isArray(allProjectExpenses) && allProjectExpenses.length > 0) {
+    const generalExpenses = allProjectExpenses.filter(
+      (exp) => !isDetailedExpense(exp)
+    );
+    if (generalExpenses.length > 0) {
+      const generalTotal = generalExpenses.reduce(
+        (sum, exp) => sum + exp.baseAmount,
+        0
+      );
+      const allDetailedTotal = allProjectExpenses
+        .filter((exp) => isDetailedExpense(exp))
+        .reduce((sum, exp) => sum + exp.baseAmount, 0);
+      rows.push([
+        `جمع سایر هزینه‌های عمومی پروژه (${generalExpenses.length} ردیف)`,
+        generalTotal,
+        currency,
+      ]);
+      rows.push([
+        'جمع کل هزینه‌های پروژه (جزئی + عمومی)',
+        allDetailedTotal + generalTotal,
+        currency,
+      ]);
+    }
+  }
+
+  // Category Breakdown Mini-Report
+  const categorySummary = aggregateDetailedCategorySummaries(items, {
+    includeGeneral: false,
+  });
+
+  if (categorySummary.categories.length > 0) {
+    rows.push([]);
+    rows.push(['خلاصه بر اساس دسته‌بندی']);
+    rows.push([
+      'ردیف',
+      'دسته اصلی',
+      'تعداد ردیف',
+      'جمع وزن (کیلوگرم)',
+      'جمع متراژ (متر)',
+      'جمع تعداد (عدد)',
+      'تعداد خدمات',
+      'تصاویر',
+      'جمع مبلغ',
+      'سهم از کل (٪)',
+    ]);
+
+    categorySummary.categories.forEach((cat, idx) => {
+      rows.push([
+        idx + 1,
+        cat.categoryName,
+        cat.entryCount,
+        Number(cat.totalWeightKg.toFixed(3)),
+        Number(cat.totalMeters.toFixed(2)),
+        Number(cat.totalCountItems.toFixed(2)),
+        cat.serviceCount,
+        cat.photoCount,
+        cat.totalAmount,
+        Number(cat.sharePercent.toFixed(2)),
+      ]);
+    });
+
+    rows.push([
+      '',
+      'جمع کل دسته‌بندی‌ها',
+      categorySummary.totalEntries,
+      Number(totalWeightKg.toFixed(3)),
+      Number(totalMeters.toFixed(2)),
+      Number(totalCountItems.toFixed(2)),
+      serviceCount,
+      categorySummary.totalPhotos,
+      categorySummary.totalAmount,
+      categorySummary.totalAmount > 0 ? 100 : 0,
+    ]);
+  }
+
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  ws['!views'] = [{ rightToLeft: true }];
+  ws['!cols'] = [
+    { wch: 16 }, // ردیف / جمع برچسب
+    { wch: 22 }, // برچسب
+    { wch: 36 }, // عنوان هزینه
+    { wch: 20 }, // دسته اصلی
+    { wch: 18 }, // زیردسته
+    { wch: 14 }, // تاریخ
+    { wch: 12 }, // نوع واحد
+    { wch: 18 }, // مقدار / وزن / متراژ
+    { wch: 24 }, // واحد اندازه‌گیری
+    { wch: 18 }, // تعداد اقلام (وزنی)
+    { wch: 20 }, // قیمت واحد
+    { wch: 22 }, // مبلغ کل
+    { wch: 14 }, // تعداد تصاویر
+    { wch: 34 }, // توضیحات
+  ];
+  XLSX.utils.book_append_sheet(wb, ws, 'گزارش جزئیات هزینه‌ها');
+
+  const out = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+  return new Uint8Array(out);
+}
+

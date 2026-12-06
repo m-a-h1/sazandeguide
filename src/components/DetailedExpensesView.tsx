@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ClipboardList,
+  Download,
   Edit3,
   Filter,
   Image as ImageIcon,
@@ -42,6 +43,7 @@ import {
   formatNumberFa,
   formatPercentFa,
 } from '../utils/pricing';
+import { createDetailedExpensesExportWorkbook } from '../utils/excelParser';
 import { ConfirmModal } from './ConfirmModal';
 import { ImageLightboxModal } from './ImageLightboxModal';
 import { TagManagerModal } from './TagManagerModal';
@@ -258,6 +260,33 @@ export function DetailedExpensesView({
     }));
   };
 
+  const handleExportExcel = () => {
+    if (filteredItems.length === 0) return;
+    const filterLabel = hasActiveFilters
+      ? `ردیف‌های فیلترشده (${formatNumberFa(filteredItems.length)} از ${formatNumberFa(detailedExpenses.length)} ردیف)`
+      : `همهٔ ردیف‌های جزئی (${formatNumberFa(filteredItems.length)} ردیف)`;
+
+    const bytes = createDetailedExpensesExportWorkbook({
+      projectName: activeProject.name,
+      currency: activeProject.currency,
+      areaSqm: activeProject.areaSqm,
+      usefulAreaSqm: activeProject.usefulAreaSqm,
+      items: filteredItems,
+      allProjectExpenses: projectExpenses,
+      tags: projectTags,
+      filterLabel,
+    });
+    const blob = new Blob([bytes.buffer as ArrayBuffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `جزئیات-هزینه‌ها-${activeProject.name}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const renderExpenseRow = (item: ExpenseItem, indented: boolean) => {
     const imgs = Array.isArray(item.images) ? item.images : [];
 
@@ -447,6 +476,16 @@ export function DetailedExpensesView({
           >
             <LayoutDashboard className="h-4 w-4" />
             گزارش کلی داشبورد
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            disabled={filteredItems.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <Download className="h-4 w-4" />
+            خروجی اکسل
           </button>
 
           <button
