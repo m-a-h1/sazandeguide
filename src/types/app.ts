@@ -174,8 +174,147 @@ export interface AiCostAnalysis {
 
 export type AppSection =
   | 'dashboard'
+  | 'treasury'
   | 'detailed'
   | 'expenses'
   | 'versions'
   | 'categories'
   | 'projects';
+
+export type CheckDirection = 'issued' | 'received';
+
+export type CheckStatus =
+  | 'pending'
+  | 'cleared'
+  | 'bounced'
+  | 'transferred'
+  | 'canceled';
+
+export interface TreasuryCheck {
+  id: number;
+  userId: number;
+  direction: CheckDirection;
+  checkNumber: string;
+  sayadId: string;
+  bankName: string;
+  branch: string;
+  amount: number;
+  issueDateJalali: string;
+  dueDateJalali: string;
+  settlementDateJalali: string;
+  partyName: string;
+  projectId: number | null;
+  projectName: string;
+  categoryName: string;
+  status: CheckStatus;
+  transferredTo: string;
+  description: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type PaymentMethod = 'cash' | 'bank_transfer' | 'check';
+
+export interface InvoicePayment {
+  id: number;
+  dateJalali: string;
+  amount: number;
+  method: PaymentMethod;
+  checkId: number | null;
+  referenceNumber: string;
+  note: string;
+  deductedFromCash: boolean;
+  createdAt?: string;
+}
+
+export type InvoiceStatus = 'unpaid' | 'partial' | 'paid' | 'overdue';
+
+export interface TreasuryInvoice {
+  id: number;
+  userId: number;
+  invoiceNumber: string;
+  title: string;
+  supplierName: string;
+  totalAmount: number;
+  issueDateJalali: string;
+  dueDateJalali: string;
+  projectId: number | null;
+  projectName: string;
+  constructionStage: string;
+  description: string;
+  images: ExpenseImageAttachment[];
+  payments: InvoicePayment[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ComputedInvoiceSummary {
+  paidAmount: number;
+  remainingBalance: number;
+  progressPercent: number;
+  status: InvoiceStatus;
+  isOverdue: boolean;
+  activePaymentsCount: number;
+  bouncedOrCanceledPaymentsCount: number;
+}
+
+export type ObligationTimeframe =
+  | 'overdue'
+  | 'today'
+  | 'next7'
+  | 'next30'
+  | 'later';
+
+export interface UpcomingObligation {
+  uid: string;
+  kind: 'check' | 'invoice';
+  direction: 'outflow' | 'inflow';
+  title: string;
+  subtitle: string;
+  partyName: string;
+  projectId: number | null;
+  projectName: string;
+  dueDateJalali: string;
+  daysUntilDue: number;
+  timeframe: ObligationTimeframe;
+  isUrgent3Days: boolean;
+  amount: number;
+  checkId?: number;
+  invoiceId?: number;
+}
+
+export interface MoneyTrailEntry {
+  uid: string;
+  dateJalali: string;
+  partyName: string;
+  projectId: number | null;
+  projectName: string;
+  sourceType: 'invoice_payment' | 'standalone_check';
+  direction: 'outflow' | 'inflow';
+  amount: number;
+  method: PaymentMethod | 'check';
+  methodLabel: string;
+  invoiceId?: number;
+  invoiceTitle?: string;
+  checkId?: number;
+  checkNumber?: string;
+  sayadId?: string;
+  checkStatus?: CheckStatus;
+  referenceNumber: string;
+  note: string;
+}
+
+export interface SupplierLedgerSummary {
+  partyName: string;
+  invoiceCount: number;
+  totalInvoiced: number;
+  totalPaidOnInvoices: number;
+  totalRemainingOnInvoices: number;
+  issuedChecksPending: number;
+  issuedChecksCleared: number;
+  receivedChecksPending: number;
+  receivedChecksCleared: number;
+  lastActivityDate: string;
+  trail: MoneyTrailEntry[];
+}
+

@@ -187,3 +187,102 @@ export function getTodayJalali(): string {
     now.getDate()
   );
 }
+
+/**
+ * Exact Jalali to Gregorian conversion matching gregorianToJalali (33-year cycle).
+ */
+export function jalaliToGregorian(
+  jy: number,
+  jm: number,
+  jd: number
+): { gy: number; gm: number; gd: number } {
+  const jy1 = jy + 1595;
+  let days =
+    -355668 +
+    365 * jy1 +
+    Math.floor(jy1 / 33) * 8 +
+    Math.floor(((jy1 % 33) + 3) / 4) +
+    jd +
+    (jm < 7 ? (jm - 1) * 31 : (jm - 7) * 30 + 186);
+  let gy = 400 * Math.floor(days / 146097);
+  days %= 146097;
+  if (days > 36524) {
+    gy += 100 * Math.floor(--days / 36524);
+    days %= 36524;
+    if (days >= 365) days++;
+  }
+  gy += 4 * Math.floor(days / 1461);
+  days %= 1461;
+  if (days > 365) {
+    gy += Math.floor((days - 1) / 365);
+    days = (days - 1) % 365;
+  }
+  let gd = days + 1;
+  const isLeapG = (gy % 4 === 0 && gy % 100 !== 0) || gy % 400 === 0;
+  const salA = [0, 31, isLeapG ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  let gm = 0;
+  for (; gm < 13 && gd > salA[gm]; gm++) {
+    gd -= salA[gm];
+  }
+  return { gy, gm, gd };
+}
+
+/**
+ * Exact integer UTC epoch day count for a Jalali date.
+ */
+export function jalaliToJulianDay(jy: number, jm: number, jd: number): number {
+  const { gy, gm, gd } = jalaliToGregorian(jy, jm, jd);
+  return Math.floor(Date.UTC(gy, gm - 1, gd) / 86400000);
+}
+
+/**
+ * Returns exact calendar day difference: targetDate - baseDate (in days).
+ * Positive means targetDate is in the future relative to baseDate; 0 means same day; negative means past.
+ */
+export function diffJalaliDays(
+  baseJalali: string,
+  targetJalali: string
+): number | null {
+  const b = parseJalaliDate(baseJalali);
+  const t = parseJalaliDate(targetJalali);
+  if (
+    !b.valid ||
+    !t.valid ||
+    b.year === undefined ||
+    b.month === undefined ||
+    b.day === undefined ||
+    t.year === undefined ||
+    t.month === undefined ||
+    t.day === undefined
+  ) {
+    return null;
+  }
+  return (
+    jalaliToJulianDay(t.year, t.month, t.day) -
+    jalaliToJulianDay(b.year, b.month, b.day)
+  );
+}
+
+/**
+ * Adds signed days to a valid Jalali YYYY/MM/DD date string.
+ */
+export function addDaysToJalali(baseJalali: string, daysToAdd: number): string | null {
+  const parsed = parseJalaliDate(baseJalali);
+  if (
+    !parsed.valid ||
+    parsed.year === undefined ||
+    parsed.month === undefined ||
+    parsed.day === undefined ||
+    !Number.isFinite(daysToAdd)
+  ) {
+    return null;
+  }
+  const { gy, gm, gd } = jalaliToGregorian(parsed.year, parsed.month, parsed.day);
+  const next = new Date(Date.UTC(gy, gm - 1, gd + Math.trunc(daysToAdd)));
+  return gregorianToJalali(
+    next.getUTCFullYear(),
+    next.getUTCMonth() + 1,
+    next.getUTCDate()
+  );
+}
+

@@ -11,13 +11,19 @@ import React, {
 import { useAuth } from './AuthContext';
 import type {
   CategoryItem,
+  CheckDirection,
+  CheckStatus,
+  ExpenseImageAttachment,
   ExpenseItem,
   ExpenseTag,
+  PaymentMethod,
   PricingVersion,
   Project,
   ProjectCurrency,
   ProjectStatus,
   ProjectValuation,
+  TreasuryCheck,
+  TreasuryInvoice,
 } from '../types/app';
 import {
   buildVersionPayload,
@@ -27,6 +33,47 @@ import {
 } from '../utils/pricing';
 
 export type StorageMode = 'cloud' | 'loading' | 'error';
+
+export interface CheckFormPayload {
+  direction: CheckDirection;
+  checkNumber: string;
+  sayadId: string;
+  bankName: string;
+  branch: string;
+  amount: number;
+  issueDateJalali: string;
+  dueDateJalali: string;
+  settlementDateJalali: string;
+  partyName: string;
+  projectId: number | null;
+  categoryName: string;
+  status: CheckStatus;
+  transferredTo: string;
+  description: string;
+}
+
+export interface InvoiceFormPayload {
+  invoiceNumber: string;
+  title: string;
+  supplierName: string;
+  totalAmount: number;
+  issueDateJalali: string;
+  dueDateJalali: string;
+  projectId: number | null;
+  constructionStage: string;
+  description: string;
+  images: ExpenseImageAttachment[];
+}
+
+export interface InvoicePaymentPayload {
+  dateJalali: string;
+  amount: number;
+  method: PaymentMethod;
+  checkId: number | null;
+  referenceNumber: string;
+  note: string;
+  deductedFromCash: boolean;
+}
 
 interface WorkspaceContextValue {
   projects: Project[];
@@ -43,6 +90,10 @@ interface WorkspaceContextValue {
   activeVersion: PricingVersion | null;
   draftValuation: ProjectValuation;
   displayedValuation: ProjectValuation;
+  cashBalance: number;
+  checks: TreasuryCheck[];
+  invoices: TreasuryInvoice[];
+  builderCurrency: ProjectCurrency;
   storageMode: StorageMode;
   storageError: string | null;
   clearStorageError: () => void;
@@ -142,6 +193,28 @@ interface WorkspaceContextValue {
     data: { name: string; versionDateJalali: string; description: string }
   ) => Promise<boolean>;
   deletePricingVersion: (versionId: number) => Promise<boolean>;
+
+  updateCashBalance: (mode: 'set' | 'adjust', amount: number) => Promise<boolean>;
+  createCheck: (input: CheckFormPayload) => Promise<TreasuryCheck | null>;
+  updateCheck: (
+    checkId: number,
+    updates: Partial<CheckFormPayload>
+  ) => Promise<boolean>;
+  deleteCheck: (checkId: number) => Promise<boolean>;
+  createInvoice: (input: InvoiceFormPayload) => Promise<TreasuryInvoice | null>;
+  updateInvoice: (
+    invoiceId: number,
+    updates: InvoiceFormPayload
+  ) => Promise<boolean>;
+  deleteInvoice: (invoiceId: number) => Promise<boolean>;
+  addInvoicePayment: (
+    invoiceId: number,
+    input: InvoicePaymentPayload
+  ) => Promise<boolean>;
+  deleteInvoicePayment: (
+    invoiceId: number,
+    paymentId: number
+  ) => Promise<boolean>;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
@@ -154,6 +227,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [expenses, setExpenses] = useState<ExpenseItem[]>([]);
   const [tags, setTags] = useState<ExpenseTag[]>([]);
   const [versions, setVersions] = useState<PricingVersion[]>([]);
+  const [cashBalance, setCashBalance] = useState<number>(0);
+  const [checks, setChecks] = useState<TreasuryCheck[]>([]);
+  const [invoices, setInvoices] = useState<TreasuryInvoice[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<number | null>(null);
   const [selectedVersionId, setSelectedVersionId] = useState<number | 'draft'>(
     'draft'
@@ -189,6 +265,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setExpenses([]);
       setTags([]);
       setVersions([]);
+      setCashBalance(0);
+      setChecks([]);
+      setInvoices([]);
       setActiveProjectId(null);
       setStorageMode('loading');
       return;
@@ -234,6 +313,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setExpenses(data.expenses ?? []);
         setTags(data.tags ?? []);
         setVersions(loadedVersions);
+        setCashBalance(
+          typeof data.cashBalance === 'number' ? data.cashBalance : 0
+        );
+        setChecks(Array.isArray(data.checks) ? data.checks : []);
+        setInvoices(Array.isArray(data.invoices) ? data.invoices : []);
         setActiveProjectId((prev) =>
           prev && loadedProjects.some((p) => p.id === prev)
             ? prev
@@ -262,6 +346,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     () => projects.find((p) => p.id === activeProjectId) ?? null,
     [projects, activeProjectId]
   );
+
+  const builderCurrency: ProjectCurrency = useMemo(() => {
+    if (activeProject?.currency && activeProject.currency !== 'تعیین‌نشده') {
+      return activeProject.currency;
+    }
+    const configured = projects.find(
+      (p) => p.currency && p.currency !== 'تعیین‌نشده'
+    );
+    return configured?.currency ?? 'تومان';
+  }, [activeProject, projects]);
 
   const projectCategories = useMemo(
     () =>
@@ -440,6 +534,20 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setProjects((prev) =>
         prev.map((p) => (p.id === projectId ? updated : p))
       );
+      if (updates.name) {
+        setChecks((prev) =>
+          prev.map((c) =>
+            c.projectId === projectId ? { ...c, projectName: updated.name } : c
+          )
+        );
+        setInvoices((prev) =>
+          prev.map((inv) =>
+            inv.projectId === projectId
+              ? { ...inv, projectName: updated.name }
+              : inv
+          )
+        );
+      }
       return true;
     } catch (err: unknown) {
       setStorageError(
@@ -468,6 +576,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setExpenses((prev) => prev.filter((e) => e.projectId !== projectId));
     setTags((prev) => prev.filter((t) => t.projectId !== projectId));
     setVersions((prev) => prev.filter((v) => v.projectId !== projectId));
+    setChecks((prev) =>
+      prev.map((c) =>
+        c.projectId === projectId ? { ...c, projectId: null } : c
+      )
+    );
+    setInvoices((prev) =>
+      prev.map((inv) =>
+        inv.projectId === projectId ? { ...inv, projectId: null } : inv
+      )
+    );
     if (activeProjectId === projectId) {
       setActiveProjectId(nextProjects[0]?.id ?? null);
       setSelectedVersionId('draft');
@@ -927,6 +1045,229 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       return true;
     };
 
+  const updateCashBalance: WorkspaceContextValue['updateCashBalance'] = async (
+    mode,
+    amount
+  ) => {
+    setStorageError(null);
+    try {
+      const res = await authFetch('/api/treasury/cash-balance', {
+        method: 'PATCH',
+        body: JSON.stringify({ mode, amount }),
+      });
+      if (typeof res.cashBalance === 'number') {
+        setCashBalance(res.cashBalance);
+      }
+      return true;
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : 'به‌روزرسانی موجودی نقدی انجام نشد.'
+      );
+      return false;
+    }
+  };
+
+  const createCheck: WorkspaceContextValue['createCheck'] = async (input) => {
+    setStorageError(null);
+    try {
+      const res = await authFetch('/api/treasury/checks', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      });
+      if (res.check) {
+        setChecks((prev) => [res.check as TreasuryCheck, ...prev]);
+      }
+      if (typeof res.cashBalance === 'number') {
+        setCashBalance(res.cashBalance);
+      }
+      return (res.check as TreasuryCheck) ?? null;
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : 'ثبت چک انجام نشد.'
+      );
+      return null;
+    }
+  };
+
+  const updateCheck: WorkspaceContextValue['updateCheck'] = async (
+    checkId,
+    updates
+  ) => {
+    setStorageError(null);
+    try {
+      const res = await authFetch(`/api/treasury/checks/${checkId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(updates),
+      });
+      if (res.check) {
+        setChecks((prev) =>
+          prev.map((c) => (c.id === checkId ? (res.check as TreasuryCheck) : c))
+        );
+      }
+      if (typeof res.cashBalance === 'number') {
+        setCashBalance(res.cashBalance);
+      }
+      return true;
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : 'ویرایش چک انجام نشد.'
+      );
+      return false;
+    }
+  };
+
+  const deleteCheck: WorkspaceContextValue['deleteCheck'] = async (checkId) => {
+    setStorageError(null);
+    try {
+      const res = await authFetch(`/api/treasury/checks/${checkId}`, {
+        method: 'DELETE',
+      });
+      setChecks((prev) => prev.filter((c) => c.id !== checkId));
+      setInvoices((prev) =>
+        prev.map((inv) => ({
+          ...inv,
+          payments: inv.payments.map((p) =>
+            p.checkId === checkId ? { ...p, checkId: null } : p
+          ),
+        }))
+      );
+      if (typeof res.cashBalance === 'number') {
+        setCashBalance(res.cashBalance);
+      }
+      return true;
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : 'حذف چک انجام نشد.'
+      );
+      return false;
+    }
+  };
+
+  const createInvoice: WorkspaceContextValue['createInvoice'] = async (
+    input
+  ) => {
+    setStorageError(null);
+    try {
+      const res = await authFetch('/api/treasury/invoices', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      });
+      if (res.invoice) {
+        setInvoices((prev) => [res.invoice as TreasuryInvoice, ...prev]);
+      }
+      return (res.invoice as TreasuryInvoice) ?? null;
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : 'ثبت فاکتور یا قرارداد انجام نشد.'
+      );
+      return null;
+    }
+  };
+
+  const updateInvoice: WorkspaceContextValue['updateInvoice'] = async (
+    invoiceId,
+    updates
+  ) => {
+    setStorageError(null);
+    try {
+      const res = await authFetch(`/api/treasury/invoices/${invoiceId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(updates),
+      });
+      if (res.invoice) {
+        setInvoices((prev) =>
+          prev.map((inv) =>
+            inv.id === invoiceId ? (res.invoice as TreasuryInvoice) : inv
+          )
+        );
+      }
+      return true;
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : 'ویرایش فاکتور انجام نشد.'
+      );
+      return false;
+    }
+  };
+
+  const deleteInvoice: WorkspaceContextValue['deleteInvoice'] = async (
+    invoiceId
+  ) => {
+    setStorageError(null);
+    try {
+      const res = await authFetch(`/api/treasury/invoices/${invoiceId}`, {
+        method: 'DELETE',
+      });
+      setInvoices((prev) => prev.filter((inv) => inv.id !== invoiceId));
+      if (typeof res.cashBalance === 'number') {
+        setCashBalance(res.cashBalance);
+      }
+      return true;
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : 'حذف فاکتور انجام نشد.'
+      );
+      return false;
+    }
+  };
+
+  const addInvoicePayment: WorkspaceContextValue['addInvoicePayment'] =
+    async (invoiceId, input) => {
+      setStorageError(null);
+      try {
+        const res = await authFetch(
+          `/api/treasury/invoices/${invoiceId}/payments`,
+          {
+            method: 'POST',
+            body: JSON.stringify(input),
+          }
+        );
+        if (res.invoice) {
+          setInvoices((prev) =>
+            prev.map((inv) =>
+              inv.id === invoiceId ? (res.invoice as TreasuryInvoice) : inv
+            )
+          );
+        }
+        if (typeof res.cashBalance === 'number') {
+          setCashBalance(res.cashBalance);
+        }
+        return true;
+      } catch (err: unknown) {
+        setStorageError(
+          err instanceof Error ? err.message : 'ثبت پرداخت مرحله‌ای انجام نشد.'
+        );
+        return false;
+      }
+    };
+
+  const deleteInvoicePayment: WorkspaceContextValue['deleteInvoicePayment'] =
+    async (invoiceId, paymentId) => {
+      setStorageError(null);
+      try {
+        const res = await authFetch(
+          `/api/treasury/invoices/${invoiceId}/payments/${paymentId}`,
+          { method: 'DELETE' }
+        );
+        if (res.invoice) {
+          setInvoices((prev) =>
+            prev.map((inv) =>
+              inv.id === invoiceId ? (res.invoice as TreasuryInvoice) : inv
+            )
+          );
+        }
+        if (typeof res.cashBalance === 'number') {
+          setCashBalance(res.cashBalance);
+        }
+        return true;
+      } catch (err: unknown) {
+        setStorageError(
+          err instanceof Error ? err.message : 'حذف ردیف پرداخت انجام نشد.'
+        );
+        return false;
+      }
+    };
+
   return (
     <WorkspaceContext.Provider
       value={{
@@ -947,6 +1288,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         activeVersion,
         draftValuation,
         displayedValuation,
+        cashBalance,
+        checks,
+        invoices,
+        builderCurrency,
         storageMode,
         storageError,
         clearStorageError: () => setStorageError(null),
@@ -968,6 +1313,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         createPricingVersion,
         updatePricingVersionMeta,
         deletePricingVersion,
+        updateCashBalance,
+        createCheck,
+        updateCheck,
+        deleteCheck,
+        createInvoice,
+        updateInvoice,
+        deleteInvoice,
+        addInvoicePayment,
+        deleteInvoicePayment,
       }}
     >
       {children}

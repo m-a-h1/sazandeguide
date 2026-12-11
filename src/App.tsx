@@ -8,6 +8,7 @@ import {
   FolderKanban,
   GitCompare,
   HardDrive,
+  Landmark,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -22,6 +23,7 @@ import { isDetailedExpense } from './utils/detailedExpense';
 import { DashboardView } from './components/DashboardView';
 import { DetailedExpensesView } from './components/DetailedExpensesView';
 import { ExpensesRatesView } from './components/ExpensesRatesView';
+import { TreasuryView } from './components/TreasuryView';
 import { VersionsView } from './components/VersionsView';
 import { CategoriesView } from './components/CategoriesView';
 import { ProjectsView } from './components/ProjectsView';
@@ -39,6 +41,7 @@ const NAV_ITEMS: Array<{
   { id: 'dashboard', label: 'داشبورد و گزارش‌ها', icon: LayoutDashboard },
   { id: 'detailed', label: 'ثبت و گزارش جزئیات', icon: ClipboardList },
   { id: 'expenses', label: 'هزینه‌ها و نرخ‌ها', icon: ReceiptText },
+  { id: 'treasury', label: 'خزانه‌داری و جریان نقد', icon: Landmark },
   { id: 'versions', label: 'نسخه‌های قیمت‌گذاری', icon: GitCompare },
   { id: 'categories', label: 'دسته‌بندی هزینه‌ها', icon: FolderKanban },
   { id: 'projects', label: 'مدیریت پروژه‌ها', icon: Building2 },
@@ -84,6 +87,8 @@ function MainWorkspaceShell() {
 
   const [excelModalOpen, setExcelModalOpen] = useState(false);
   const [newVersionModalOpen, setNewVersionModalOpen] = useState(false);
+  const [treasuryCheckNonce, setTreasuryCheckNonce] = useState(0);
+  const [treasuryInvoiceNonce, setTreasuryInvoiceNonce] = useState(0);
 
   const handleNavClick = (target: AppSection) => {
     setSection(target);
@@ -121,7 +126,7 @@ function MainWorkspaceShell() {
         </div>
 
         {/* Active Project Selector */}
-        <div className="shrink-0 border-b border-slate-200 p-3.5">
+        <div className="shrink-0 border-b border-slate-200 px-3.5 py-3">
           <label
             htmlFor="sidebar-project-select"
             className="block text-[11px] font-semibold text-slate-500"
@@ -134,7 +139,7 @@ function MainWorkspaceShell() {
             onChange={(e) => {
               if (e.target.value) setActiveProjectId(Number(e.target.value));
             }}
-            className="mt-1.5 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-900 focus:border-sky-700 focus:outline-none"
+            className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-900 focus:border-sky-700 focus:outline-none"
           >
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
@@ -149,7 +154,7 @@ function MainWorkspaceShell() {
               setProjectModalOpen(true);
               setMobileMenuOpen(false);
             }}
-            className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-sky-800 hover:underline"
+            className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-sky-800 hover:underline"
           >
             <Plus className="h-3.5 w-3.5" />
             ایجاد پروژهٔ جدید
@@ -157,7 +162,7 @@ function MainWorkspaceShell() {
         </div>
 
         {/* Navigation Links */}
-        <nav aria-label="منوی اصلی" className="flex-1 space-y-1 p-2.5">
+        <nav aria-label="منوی اصلی" className="flex-1 space-y-0.5 p-2">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = section === item.id;
@@ -166,7 +171,7 @@ function MainWorkspaceShell() {
                 key={item.id}
                 type="button"
                 onClick={() => handleNavClick(item.id)}
-                className={`flex w-full items-center gap-3 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+                className={`flex w-full items-center gap-3 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors whitespace-nowrap ${
                   active
                     ? 'bg-slate-900 text-white'
                     : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
@@ -242,29 +247,54 @@ function MainWorkspaceShell() {
               <Menu className="h-5 w-5" />
             </button>
             <div className="min-w-0 truncate text-sm font-bold text-slate-900">
-              {activeProject ? activeProject.name : 'سامانه برآورد ساخت'}
+              {section === 'treasury'
+                ? 'خزانه‌داری و جریان نقد (کل سازنده)'
+                : activeProject
+                  ? activeProject.name
+                  : 'سامانه برآورد ساخت'}
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                if (section === 'detailed') {
-                  setEditingDetailedExpense(null);
-                  setDefaultDetailedTagId(null);
-                  setDetailedModalOpen(true);
-                } else {
-                  setEditingExpense(null);
-                  setManualModalOpen(true);
-                }
-              }}
-              disabled={!activeProject}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
-            >
-              <Plus className="h-4 w-4" />
-              {section === 'detailed' ? 'ثبت هزینهٔ جزئی' : 'ثبت هزینه'}
-            </button>
+            {section === 'treasury' ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setTreasuryInvoiceNonce((n) => n + 1)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  فاکتور جدید
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTreasuryCheckNonce((n) => n + 1)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+                >
+                  <Plus className="h-4 w-4" />
+                  ثبت چک
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  if (section === 'detailed') {
+                    setEditingDetailedExpense(null);
+                    setDefaultDetailedTagId(null);
+                    setDetailedModalOpen(true);
+                  } else {
+                    setEditingExpense(null);
+                    setManualModalOpen(true);
+                  }
+                }}
+                disabled={!activeProject}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-4 w-4" />
+                {section === 'detailed' ? 'ثبت هزینهٔ جزئی' : 'ثبت هزینه'}
+              </button>
+            )}
           </div>
         </header>
 
@@ -349,6 +379,13 @@ function MainWorkspaceShell() {
               }}
               onOpenExcelImport={() => setExcelModalOpen(true)}
               onOpenNewVersion={() => setNewVersionModalOpen(true)}
+            />
+          )}
+
+          {section === 'treasury' && (
+            <TreasuryView
+              externalCheckModalNonce={treasuryCheckNonce}
+              externalInvoiceModalNonce={treasuryInvoiceNonce}
             />
           )}
 

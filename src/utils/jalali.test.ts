@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  addDaysToJalali,
   compareJalaliDates,
+  diffJalaliDays,
   formatJalaliDisplay,
   gregorianToJalali,
   isJalaliInRange,
@@ -40,3 +42,13 @@ test('formatJalaliDisplay converts digits to Persian and gregorianToJalali conve
   assert.equal(formatJalaliDisplay('1405/07/27'), '۱۴۰۵/۰۷/۲۷');
   assert.equal(gregorianToJalali(2026, 10, 19), '1405/07/27');
 });
+
+test('diffJalaliDays and addDaysToJalali compute exact calendar day offsets across months and leap years', () => {
+  assert.equal(diffJalaliDays('1405/06/30', '1405/07/01'), 2); // Shahrivar has 31 days
+  assert.equal(diffJalaliDays('1405/07/29', '1405/08/01'), 2); // Mehr has 30 days
+  assert.equal(diffJalaliDays('1403/12/29', '1404/01/01'), 2); // 1403 is leap year (30 Esfand)
+  assert.equal(diffJalaliDays('1405/12/29', '1406/01/01'), 1); // 1405 is non-leap
+  assert.equal(addDaysToJalali('1405/09/10', 3), '1405/09/13');
+  assert.equal(addDaysToJalali('1405/06/30', 2), '1405/07/01');
+});
+

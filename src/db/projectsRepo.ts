@@ -7,6 +7,9 @@ import { ExpenseModel, type ExpenseDoc } from "../models/Expense";
 import { ExpenseTagModel, type ExpenseTagDoc } from "../models/ExpenseTag";
 import { PricingVersionModel, type PricingVersionDoc } from "../models/PricingVersion";
 import { ProjectModel, type ProjectDoc } from "../models/Project";
+import { TreasuryCheckModel } from "../models/TreasuryCheck";
+import { TreasuryInvoiceModel } from "../models/TreasuryInvoice";
+import { getTreasuryDataForUser } from "./treasuryRepo";
 import type {
   ExpenseEntryMode,
   ExpenseImageAttachment,
@@ -260,23 +263,35 @@ export async function getOrSeedUserWorkspace(userId: number) {
 
     const projectIds = userProjects.map((p) => p.id);
     if (projectIds.length === 0) {
-      return { projects: [], categories: [], expenses: [], versions: [], tags: [] };
+      const treasury = await getTreasuryDataForUser(userId);
+      return {
+        projects: [],
+        categories: [],
+        expenses: [],
+        versions: [],
+        tags: [],
+        cashBalance: treasury.cashBalance,
+        checks: treasury.checks,
+        invoices: treasury.invoices,
+      };
     }
 
-    const [allCategories, allExpenses, allVersions, allTags] = await Promise.all([
-      CategoryModel.find({ projectId: { $in: projectIds } })
-        .sort({ sortOrder: 1, id: 1 })
-        .lean(),
-      ExpenseModel.find({ projectId: { $in: projectIds } })
-        .sort({ id: 1 })
-        .lean(),
-      PricingVersionModel.find({ projectId: { $in: projectIds } })
-        .sort({ id: -1 })
-        .lean(),
-      ExpenseTagModel.find({ projectId: { $in: projectIds } })
-        .sort({ id: 1 })
-        .lean(),
-    ]);
+    const [allCategories, allExpenses, allVersions, allTags, treasury] =
+      await Promise.all([
+        CategoryModel.find({ projectId: { $in: projectIds } })
+          .sort({ sortOrder: 1, id: 1 })
+          .lean(),
+        ExpenseModel.find({ projectId: { $in: projectIds } })
+          .sort({ id: 1 })
+          .lean(),
+        PricingVersionModel.find({ projectId: { $in: projectIds } })
+          .sort({ id: -1 })
+          .lean(),
+        ExpenseTagModel.find({ projectId: { $in: projectIds } })
+          .sort({ id: 1 })
+          .lean(),
+        getTreasuryDataForUser(userId),
+      ]);
 
     return {
       projects: userProjects.map(serializeProject),
@@ -284,6 +299,9 @@ export async function getOrSeedUserWorkspace(userId: number) {
       expenses: allExpenses.map(serializeExpense),
       versions: allVersions.map(serializeVersion),
       tags: allTags.map(serializeTag),
+      cashBalance: treasury.cashBalance,
+      checks: treasury.checks,
+      invoices: treasury.invoices,
     };
   } catch (error) {
     throw sanitizeDbError("getOrSeedUserWorkspace", error);
@@ -388,6 +406,19 @@ export async function updateProjectForUser(
 
     const updated = await ProjectModel.findOneAndUpdate({ id: projectId, userId }, { $set: cleanData }, { returnDocument: "after" }).lean();
 
+    if (updated && data.name && data.name !== owned.name) {
+      await Promise.all([
+        TreasuryCheckModel.updateMany(
+          { userId, projectId },
+          { $set: { projectName: updated.name } }
+        ),
+        TreasuryInvoiceModel.updateMany(
+          { userId, projectId },
+          { $set: { projectName: updated.name } }
+        ),
+      ]);
+    }
+
     return updated ? serializeProject(updated) : null;
   } catch (error) {
     throw sanitizeDbError("updateProjectForUser", error);
@@ -413,6 +444,14 @@ export async function deleteProjectForUser(userId: number, projectId: number) {
       ExpenseModel.deleteMany({ projectId }),
       ExpenseTagModel.deleteMany({ projectId }),
       PricingVersionModel.deleteMany({ projectId }),
+      TreasuryCheckModel.updateMany(
+        { userId, projectId },
+        { $set: { projectId: null } }
+      ),
+      TreasuryInvoiceModel.updateMany(
+        { userId, projectId },
+        { $set: { projectId: null } }
+      ),
       ProjectModel.deleteOne({ id: projectId, userId }),
     ]);
 

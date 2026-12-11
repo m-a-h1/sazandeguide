@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildProjectImagePath,
+  buildTreasuryImagePath,
   detectImageMimeFromMagicBytes,
   isKeyOwnedByProject,
+  isTreasuryKeyOwnedByBuilder,
 } from './projectImages';
 
 test('detectImageMimeFromMagicBytes identifies JPEG, PNG, WebP and rejects HTML/SVG/text', () => {
@@ -62,3 +64,24 @@ test('buildProjectImagePath keeps names in safe path segments', () => {
   assert.equal(buildProjectImagePath('سازنده', 'پروژه'), 'builders/سازنده/projects/پروژه/expenses');
   assert.equal(buildProjectImagePath('../builder', 'project/test'), 'builders/.._builder/projects/project_test/expenses');
 });
+
+test('isTreasuryKeyOwnedByBuilder enforces builder scoping and safe paths', () => {
+  assert.equal(buildTreasuryImagePath('سازنده اول'), 'builders/سازنده اول/treasury');
+  assert.equal(
+    isTreasuryKeyOwnedByBuilder(7, 'builders/سازنده/treasury/u7-12345-abcd.jpg'),
+    true
+  );
+  assert.equal(
+    isTreasuryKeyOwnedByBuilder(7, 'dev/builders/سازنده/treasury/u7-12345-abcd.webp'),
+    true
+  );
+  assert.equal(
+    isTreasuryKeyOwnedByBuilder(8, 'builders/سازنده/treasury/u7-12345-abcd.jpg'),
+    false
+  );
+  assert.equal(
+    isTreasuryKeyOwnedByBuilder(7, 'builders/../treasury/u7-12345-abcd.jpg'),
+    false
+  );
+});
+

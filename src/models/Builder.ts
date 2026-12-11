@@ -6,6 +6,7 @@ export interface BuilderDoc {
   username: string;
   passwordHash: string;
   isActive: boolean;
+  cashBalance: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -24,6 +25,7 @@ const BuilderSchema = new Schema<BuilderDoc>(
     },
     passwordHash: { type: String, required: true },
     isActive: { type: Boolean, default: true },
+    cashBalance: { type: Number, default: 0 },
   },
   { timestamps: true, versionKey: false }
 );
