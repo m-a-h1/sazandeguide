@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import {
   Building2,
   ClipboardCheck,
@@ -60,8 +59,8 @@ const NAV_ITEMS: Array<{
 ];
 
 function MainWorkspaceShell() {
-  const router = useRouter();
   const { user, authError, logout, clearAuthError } = useAuth();
+  const [loggingOut, setLoggingOut] = useState(false);
   const {
     projects,
     activeProject,
@@ -271,14 +270,17 @@ function MainWorkspaceShell() {
               </div>
               <button
                 type="button"
+                disabled={loggingOut}
                 onClick={async () => {
+                  if (loggingOut) return;
+                  setLoggingOut(true);
                   await logout();
-                  router.replace('/');
+                  window.location.replace('/');
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap shrink-0"
               >
                 <LogOut className="h-3.5 w-3.5" />
-                خروج
+                {loggingOut ? 'در حال خروج...' : 'خروج'}
               </button>
             </div>
           )}
@@ -615,14 +617,13 @@ function MainWorkspaceShell() {
 }
 
 function BuilderDashboardGate() {
-  const router = useRouter();
   const { user, loading } = useAuth();
 
   useEffect(() => {
     if (!loading && (!user || user.role !== 'builder')) {
-      router.replace('/');
+      window.location.replace('/');
     }
-  }, [loading, user, router]);
+  }, [loading, user]);
 
   if (loading) {
     return (

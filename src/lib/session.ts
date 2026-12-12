@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import type { NextRequest } from 'next/server';
+import type { NextRequest, NextResponse } from 'next/server';
 import type { ActorType, AppSection } from '../types/app';
 import { ALL_BUILDER_SECTIONS, sanitizeAllowedSections } from '../utils/rbac';
 
@@ -20,8 +20,15 @@ export interface SessionUser {
   allowedSections?: AppSection[];
 }
 
+export interface VerifiedSessionMeta {
+  user: SessionUser;
+  exp: number;
+  jti?: string;
+}
+
 interface SessionPayload extends SessionUser {
   exp: number;
+  jti?: string;
 }
 
 declare global {
@@ -61,6 +68,7 @@ export function createSessionToken(user: SessionUser): string {
   const payload: SessionPayload = {
     ...user,
     exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS,
+    jti: crypto.randomUUID(),
   };
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString(
     'base64url'
@@ -69,9 +77,9 @@ export function createSessionToken(user: SessionUser): string {
   return `${encoded}.${sig}`;
 }
 
-export function verifySessionToken(
+export function verifySessionTokenWithMeta(
   token: string | undefined | null
-): SessionUser | null {
+): VerifiedSessionMeta | null {
   if (!token || !token.includes('.')) return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
@@ -146,10 +154,37 @@ export function verifySessionToken(
             });
     }
 
-    return result;
+    const jti =
+      typeof parsed.jti === 'string' && parsed.jti.trim()
+        ? parsed.jti.trim()
+        : undefined;
+
+    return {
+      user: result,
+      exp: parsed.exp,
+      jti,
+    };
   } catch {
     return null;
   }
+}
+
+export function verifySessionToken(
+  token: string | undefined | null
+): SessionUser | null {
+  return verifySessionTokenWithMeta(token)?.user ?? null;
+}
+
+export function getSessionRevocationKey(
+  token: string | undefined | null
+): { key: string; exp: number } | null {
+  if (!token) return null;
+  const meta = verifySessionTokenWithMeta(token);
+  if (!meta) return null;
+  const key = meta.jti
+    ? `jti:${meta.jti}`
+    : `sha256:${crypto.createHash('sha256').update(token).digest('hex')}`;
+  return { key, exp: meta.exp };
 }
 
 export function extractBearerToken(
@@ -203,4 +238,22 @@ export function getSessionCookieOptions(request: NextRequest, maxAge?: number) {
     path: '/',
     maxAge: maxAge ?? SESSION_TTL_SECONDS,
   };
+}
+
+export function buildClearSessionCookieHeaders(
+  cookieName: string = SESSION_COOKIE_NAME
+): string[] {
+  const base = `${cookieName}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly`;
+  return [
+    `${base}; SameSite=Lax`,
+    `${base}; SameSite=Lax; Secure`,
+    `${base}; SameSite=None; Secure`,
+    `${base}; SameSite=None; Secure; Partitioned`,
+  ];
+}
+
+export function clearSessionCookies(response: NextResponse): void {
+  for (const header of buildClearSessionCookieHeaders(SESSION_COOKIE_NAME)) {
+    response.headers.append('Set-Cookie', header);
+  }
 }

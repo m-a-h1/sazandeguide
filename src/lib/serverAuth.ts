@@ -1,4 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import {
+  resolveActiveSessionFromTokens,
+  verifyActiveSessionToken,
+} from '../db/revokedSessionsRepo';
 import { getActiveActorAuthContext } from '../db/teamRepo';
 import type { ActorType, AppSection } from '../types/app';
 import { hasAnySectionAccess } from '../utils/rbac';
@@ -6,7 +10,6 @@ import { DatabaseConfigError } from './mongodb';
 import {
   extractBearerToken,
   SESSION_COOKIE_NAME,
-  verifySessionToken,
   type SessionUser,
 } from './session';
 
@@ -37,14 +40,19 @@ export interface RequireSuperAdminResult {
   response: NextResponse | null;
 }
 
-export function getSessionFromRequest(request: NextRequest): SessionUser | null {
+export async function getSessionFromRequest(
+  request: NextRequest
+): Promise<SessionUser | null> {
   const authHeader = request.headers.get('authorization');
   if (authHeader) {
     const bearer = extractBearerToken(authHeader);
-    return verifySessionToken(bearer);
+    return verifyActiveSessionToken(bearer);
   }
-  const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
-  return verifySessionToken(token);
+  const cookieTokens = request.cookies
+    .getAll(SESSION_COOKIE_NAME)
+    .map((cookie) => cookie.value);
+  const resolved = await resolveActiveSessionFromTokens(cookieTokens);
+  return resolved?.user ?? null;
 }
 
 function isSameOriginCookieMutation(request: NextRequest): boolean {
@@ -85,7 +93,7 @@ export async function requireAuth(
     };
   }
 
-  const session = getSessionFromRequest(request);
+  const session = await getSessionFromRequest(request);
   if (!session) {
     return {
       auth: null,
@@ -176,7 +184,7 @@ export async function requireSuperAdmin(
     };
   }
 
-  const session = getSessionFromRequest(request);
+  const session = await getSessionFromRequest(request);
   if (!session) {
     return {
       admin: null,
@@ -213,7 +221,7 @@ export async function requireAnySession(
     };
   }
 
-  const session = getSessionFromRequest(request);
+  const session = await getSessionFromRequest(request);
   if (!session) {
     return {
       session: null,

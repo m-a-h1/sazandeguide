@@ -1,15 +1,19 @@
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { BuilderLoginPage } from '../components/BuilderLoginPage';
+import { resolveActiveSessionFromTokens } from '../db/revokedSessionsRepo';
 import { getActiveActorAuthContext } from '../db/teamRepo';
-import { SESSION_COOKIE_NAME, verifySessionToken } from '../lib/session';
+import { SESSION_COOKIE_NAME } from '../lib/session';
 
 export const dynamic = 'force-dynamic';
 
 export default async function HomePage() {
   const cookieStore = await cookies();
-  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  const session = verifySessionToken(token);
+  const tokens = cookieStore
+    .getAll(SESSION_COOKIE_NAME)
+    .map((cookie) => cookie.value);
+  const resolved = await resolveActiveSessionFromTokens(tokens);
+  const session = resolved?.user ?? null;
 
   if (session?.role === 'builder') {
     let isActiveActor = false;

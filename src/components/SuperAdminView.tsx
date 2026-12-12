@@ -309,7 +309,10 @@ export function SuperAdminView() {
             </button>
             <button
               type="button"
-              onClick={logout}
+              onClick={async () => {
+                await logout();
+                window.location.replace('/superadmin');
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
             >
               <LogOut className="h-4 w-4" />

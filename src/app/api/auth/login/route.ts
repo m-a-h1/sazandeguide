@@ -68,7 +68,10 @@ export async function POST(request: NextRequest) {
       };
 
       const token = createSessionToken(sessionUser);
-      const res = NextResponse.json({ user: sessionUser, token });
+      const res = NextResponse.json(
+        { user: sessionUser, token },
+        { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, private' } }
+      );
       res.cookies.set({
         ...getSessionCookieOptions(request),
         value: token,
@@ -150,7 +153,10 @@ export async function POST(request: NextRequest) {
     }
 
     const token = createSessionToken(sessionUser);
-    const res = NextResponse.json({ user: sessionUser, token });
+    const res = NextResponse.json(
+      { user: sessionUser, token },
+      { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, private' } }
+    );
     res.cookies.set({
       ...getSessionCookieOptions(request),
       value: token,

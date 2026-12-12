@@ -58,6 +58,7 @@ export function AuthProvider({
   // Keep optional Bearer token strictly in memory (never localStorage/sessionStorage)
   const tokenRef = useRef<string | null>(null);
   const authEpochRef = useRef<number>(0);
+  const meControllerRef = useRef<AbortController | null>(null);
 
   const getAuthHeaders = useCallback((): Record<string, string> => {
     const token = tokenRef.current;
@@ -68,6 +69,7 @@ export function AuthProvider({
     let cancelled = false;
     const startEpoch = authEpochRef.current;
     const controller = new AbortController();
+    meControllerRef.current = controller;
     const timeoutId = setTimeout(() => controller.abort(), 5000);
 
     fetch('/api/auth/me', {
@@ -106,6 +108,9 @@ export function AuthProvider({
       })
       .finally(() => {
         clearTimeout(timeoutId);
+        if (meControllerRef.current === controller) {
+          meControllerRef.current = null;
+        }
         if (!cancelled) setLoading(false);
       });
 
@@ -113,6 +118,9 @@ export function AuthProvider({
       cancelled = true;
       clearTimeout(timeoutId);
       controller.abort();
+      if (meControllerRef.current === controller) {
+        meControllerRef.current = null;
+      }
     };
   }, [initialResolved, getAuthHeaders]);
 
@@ -124,10 +132,12 @@ export function AuthProvider({
     ): Promise<boolean> => {
       setAuthError(null);
       authEpochRef.current += 1;
+      meControllerRef.current?.abort();
       try {
         const res = await fetch('/api/auth/login', {
           method: 'POST',
           credentials: 'include',
+          cache: 'no-store',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ username, password, portal }),
         });
@@ -152,12 +162,14 @@ export function AuthProvider({
   const logout = useCallback(async () => {
     setAuthError(null);
     authEpochRef.current += 1;
+    meControllerRef.current?.abort();
     const headers = getAuthHeaders();
     tokenRef.current = null;
     try {
       await fetch('/api/auth/logout', {
         method: 'POST',
         credentials: 'include',
+        cache: 'no-store',
         headers,
       });
     } finally {

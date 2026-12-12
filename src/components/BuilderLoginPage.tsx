@@ -1,19 +1,17 @@
 'use client';
 
 import React, { useEffect } from 'react';
-import { useRouter } from 'next/navigation';
 import { AuthProvider, useAuth, type AuthUser } from '../context/AuthContext';
 import { LoginView } from './LoginView';
 
 function BuilderLoginGate() {
-  const router = useRouter();
   const { user, loading } = useAuth();
 
   useEffect(() => {
     if (!loading && user?.role === 'builder') {
-      router.replace('/dashboard');
+      window.location.replace('/dashboard');
     }
-  }, [loading, user, router]);
+  }, [loading, user]);
 
   if (user?.role === 'builder') {
     return (
@@ -28,7 +26,7 @@ function BuilderLoginGate() {
   return (
     <LoginView
       portal="builder"
-      onLoginSuccess={() => router.replace('/dashboard')}
+      onLoginSuccess={() => window.location.replace('/dashboard')}
     />
   );
 }
