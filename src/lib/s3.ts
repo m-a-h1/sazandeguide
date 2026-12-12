@@ -24,14 +24,22 @@ const s3 = new S3Client({
  * @param mimetype Image MIME type
  */
 function getFileExtension(mimetype: string): string {
+  const cleanMime = mimetype.split(';')[0]?.trim().toLowerCase() ?? '';
   const extensionMap: Record<string, string> = {
     "image/jpeg": "jpg",
     "image/jpg": "jpg",
     "image/png": "png",
     "image/webp": "webp",
+    "audio/webm": "webm",
+    "audio/ogg": "ogg",
+    "audio/mp4": "m4a",
+    "audio/mpeg": "mp3",
+    "audio/wav": "wav",
+    "audio/aac": "aac",
+    "audio/flac": "flac",
   };
-  const extension = extensionMap[mimetype];
-  if (!extension) throw new Error("Unsupported image MIME type");
+  const extension = extensionMap[cleanMime];
+  if (!extension) throw new Error("Unsupported file MIME type");
   return extension;
 }
 
@@ -97,6 +105,19 @@ export async function signKey(key: string, expiresIn = signedUrlTTL): Promise<st
   );
 }
 
+export async function getObjectBufferFromS3(key: string): Promise<Buffer> {
+  const command = new GetObjectCommand({
+    Bucket: process.env.S3_BUCKET_NAME!,
+    Key: key,
+  });
+  const response = await s3.send(command);
+  if (!response.Body) {
+    throw new Error('فایل صوتی در فضای ذخیره‌سازی یافت نشد.');
+  }
+  const bytes = await response.Body.transformToByteArray();
+  return Buffer.from(bytes);
+}
+
 /**
  * Signs multiple keys in parallel with a concurrency limit.
  * Avoids hammering S3 with hundreds of simultaneous requests.
@@ -119,3 +140,4 @@ export async function signKeys(
 
   return results;
 }
+

@@ -65,7 +65,11 @@ export function DetailedExpensesView({
     projectExpenses,
     projectTags,
     deleteExpense,
+    allowedSections,
   } = useWorkspace();
+
+  const canNavigateDashboard = allowedSections.includes('dashboard');
+  const canNavigateProjects = allowedSections.includes('projects');
 
   const [summaryScope, setSummaryScope] = useState<'detailed' | 'all'>(
     'detailed'
@@ -220,13 +224,15 @@ export function DetailedExpensesView({
         <p className="mt-1 text-sm text-slate-500">
           برای ثبت جزئیات هزینه‌ها، ابتدا یک پروژه انتخاب یا ایجاد کنید.
         </p>
-        <button
-          type="button"
-          onClick={() => onNavigate('projects')}
-          className="mt-4 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
-        >
-          مدیریت پروژه‌ها
-        </button>
+        {canNavigateProjects && (
+          <button
+            type="button"
+            onClick={() => onNavigate('projects')}
+            className="mt-4 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+          >
+            مدیریت پروژه‌ها
+          </button>
+        )}
       </div>
     );
   }
@@ -469,14 +475,16 @@ export function DetailedExpensesView({
             مدیریت برچسب‌ها ({formatNumberFa(projectTags.length)})
           </button>
 
-          <button
-            type="button"
-            onClick={() => onNavigate('dashboard')}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
-          >
-            <LayoutDashboard className="h-4 w-4" />
-            گزارش کلی داشبورد
-          </button>
+          {canNavigateDashboard && (
+            <button
+              type="button"
+              onClick={() => onNavigate('dashboard')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              <LayoutDashboard className="h-4 w-4" />
+              گزارش کلی داشبورد
+            </button>
+          )}
 
           <button
             type="button"

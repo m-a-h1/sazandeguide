@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getActiveBuilderById } from '../../../../db/buildersRepo';
+import { getActiveActorAuthContext } from '../../../../db/teamRepo';
 import { DatabaseConfigError } from '../../../../lib/mongodb';
 import { getSessionFromRequest } from '../../../../lib/serverAuth';
 import {
@@ -28,8 +28,8 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const activeBuilder = await getActiveBuilderById(session.userId);
-    if (!activeBuilder) {
+    const actor = await getActiveActorAuthContext(session);
+    if (!actor) {
       const res = NextResponse.json({ user: null });
       res.cookies.set({
         ...getSessionCookieOptions(request, 0),
@@ -40,9 +40,14 @@ export async function GET(request: NextRequest) {
 
     const refreshedUser: SessionUser = {
       role: 'builder',
-      userId: activeBuilder.id,
-      username: activeBuilder.username,
-      displayName: activeBuilder.displayName,
+      userId: actor.dbUserId,
+      username: actor.username,
+      displayName: actor.displayName,
+      actorType: actor.actorType,
+      actorId: actor.actorId,
+      isWorkspaceAdmin: actor.isWorkspaceAdmin,
+      jobTitle: actor.jobTitle,
+      allowedSections: actor.allowedSections,
     };
     const refreshedToken = createSessionToken(refreshedUser);
     const res = NextResponse.json({

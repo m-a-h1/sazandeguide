@@ -1,6 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAnySession } from '../../../../lib/serverAuth';
+import { requireAuth } from '../../../../lib/serverAuth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -19,7 +19,9 @@ function getGeminiClient() {
 }
 
 export async function POST(request: NextRequest) {
-  const { response: authError } = await requireAnySession(request);
+  const { response: authError } = await requireAuth(request, {
+    anyOfSections: ['dashboard'],
+  });
   if (authError) return authError;
 
   try {

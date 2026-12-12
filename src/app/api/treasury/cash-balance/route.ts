@@ -9,7 +9,9 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function PATCH(request: NextRequest) {
-  const { auth, response } = await requireAuth(request);
+  const { auth, response } = await requireAuth(request, {
+    anyOfSections: ['treasury'],
+  });
   if (response || !auth) return response!;
 
   try {

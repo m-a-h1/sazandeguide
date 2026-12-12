@@ -4,8 +4,15 @@ import { BuilderModel, type BuilderDoc } from '../models/Builder';
 import { CategoryModel } from '../models/Category';
 import { getNextSequence } from '../models/Counter';
 import { ExpenseModel } from '../models/Expense';
+import { ExpenseTagModel } from '../models/ExpenseTag';
 import { PricingVersionModel } from '../models/PricingVersion';
 import { ProjectModel } from '../models/Project';
+import { TeamRoleModel } from '../models/TeamRole';
+import { TeamUserModel } from '../models/TeamUser';
+import { DailyReportModel } from '../models/DailyReport';
+import { DailyReportAudioModel } from '../models/DailyReportAudio';
+import { TreasuryCheckModel } from '../models/TreasuryCheck';
+import { TreasuryInvoiceModel } from '../models/TreasuryInvoice';
 
 export interface PublicBuilderSummary {
   id: number;
@@ -62,12 +69,12 @@ export async function createBuilderAccount(input: {
   const cleanName = input.displayName.trim();
   const cleanUsername = normalizeUsername(input.username);
 
-  const existing = await BuilderModel.findOne(
-    { username: cleanUsername },
-    { id: 1 }
-  ).lean();
-  if (existing) {
-    throw new Error('این نام کاربری قبلاً برای سازندهٔ دیگری ثبت شده است.');
+  const [existingBuilder, existingTeamUser] = await Promise.all([
+    BuilderModel.findOne({ username: cleanUsername }, { id: 1 }).lean(),
+    TeamUserModel.findOne({ username: cleanUsername }, { id: 1 }).lean(),
+  ]);
+  if (existingBuilder || existingTeamUser) {
+    throw new Error('این نام کاربری قبلاً برای کاربر دیگری در سامانه ثبت شده است.');
   }
 
   const id = await getNextSequence('builders');
@@ -142,14 +149,26 @@ export async function deleteBuilderAccount(
   ).lean();
   const projectIds = projects.map((p) => p.id);
 
+  const cleanupTasks: Promise<unknown>[] = [
+    TeamRoleModel.deleteMany({ builderId }),
+    TeamUserModel.deleteMany({ builderId }),
+    DailyReportModel.deleteMany({ builderId }),
+    DailyReportAudioModel.deleteMany({ builderId }),
+    TreasuryCheckModel.deleteMany({ userId: builderId }),
+    TreasuryInvoiceModel.deleteMany({ userId: builderId }),
+  ];
+
   if (projectIds.length > 0) {
-    await Promise.all([
+    cleanupTasks.push(
       CategoryModel.deleteMany({ projectId: { $in: projectIds } }),
       ExpenseModel.deleteMany({ projectId: { $in: projectIds } }),
+      ExpenseTagModel.deleteMany({ projectId: { $in: projectIds } }),
       PricingVersionModel.deleteMany({ projectId: { $in: projectIds } }),
-      ProjectModel.deleteMany({ userId: builderId }),
-    ]);
+      ProjectModel.deleteMany({ userId: builderId })
+    );
   }
+
+  await Promise.all(cleanupTasks);
 
   const res = await BuilderModel.deleteOne({ id: builderId });
   return res.deletedCount > 0;

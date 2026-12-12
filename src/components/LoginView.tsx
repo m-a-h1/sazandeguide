@@ -71,7 +71,7 @@ export function LoginView({
               <p className="mt-0.5 text-xs text-slate-500">
                 {isSuperAdminPortal
                   ? 'ورود مدیر کل برای ایجاد و مدیریت سازندگان'
-                  : 'ورود سازندگان و مدیران پروژه'}
+                  : 'ورود مدیران مجموعه و اعضای تیم پروژه'}
               </p>
             </div>
           </div>
@@ -152,14 +152,14 @@ export function LoginView({
                 ? 'در حال بررسی...'
                 : isSuperAdminPortal
                   ? 'ورود به پنل مدیریت کل'
-                  : 'ورود به داشبورد سازنده'}
+                  : 'ورود به پنل کاربری'}
             </button>
           </form>
 
           <p className="mt-5 border-t border-slate-100 pt-4 text-center text-xs leading-5 text-slate-500">
             {isSuperAdminPortal
               ? 'دسترسی ویژه مدیر کل سامانه با نام کاربری و رمز عبور مدیریتی.'
-              : 'حساب کاربری سازندگان توسط مدیر کل سامانه ایجاد و مدیریت می‌شود.'}
+              : 'حساب مدیران مجموعه توسط مدیر کل و حساب اعضای تیم توسط مدیر مجموعه ایجاد می‌شود.'}
           </p>
         </div>
       </div>

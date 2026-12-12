@@ -18,7 +18,9 @@ export async function GET(
   request: NextRequest,
   context: { params: Promise<{ projectId: string }> }
 ) {
-  const { auth, response } = await requireAuth(request);
+  const { auth, response } = await requireAuth(request, {
+    anyOfSections: ['detailed', 'expenses'],
+  });
   if (response || !auth) return response!;
 
   try {
@@ -45,7 +47,9 @@ export async function POST(
   request: NextRequest,
   context: { params: Promise<{ projectId: string }> }
 ) {
-  const { auth, response } = await requireAuth(request);
+  const { auth, response } = await requireAuth(request, {
+    anyOfSections: ['detailed', 'expenses'],
+  });
   if (response || !auth) return response!;
 
   try {

@@ -286,3 +286,164 @@ export function addDaysToJalali(baseJalali: string, daysToAdd: number): string |
   );
 }
 
+export const JALALI_WEEKDAYS_SHORT = ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'] as const;
+
+export const JALALI_WEEKDAYS_FULL = [
+  'شنبه',
+  'یکشنبه',
+  'دوشنبه',
+  'سه‌شنبه',
+  'چهارشنبه',
+  'پنجشنبه',
+  'جمعه',
+] as const;
+
+/**
+ * Returns 0 for Saturday (شنبه) ... 6 for Friday (جمعه).
+ */
+export function getJalaliWeekdayIndex(jy: number, jm: number, jd: number): number {
+  const { gy, gm, gd } = jalaliToGregorian(jy, jm, jd);
+  const jsDay = new Date(Date.UTC(gy, gm - 1, gd)).getUTCDay(); // 0=Sun..6=Sat
+  return (jsDay + 1) % 7;
+}
+
+export interface JalaliCalendarCell {
+  dateJalali: string;
+  day: number;
+  inCurrentMonth: boolean;
+}
+
+/**
+ * Builds a 42-cell (6x7) Saturday-first calendar matrix for the given Jalali year/month.
+ */
+export function getJalaliMonthGrid(jy: number, jm: number): JalaliCalendarCell[] {
+  const daysInMonth = getDaysInJalaliMonth(jy, jm);
+  const firstWeekday = getJalaliWeekdayIndex(jy, jm, 1);
+
+  const prevYear = jm === 1 ? jy - 1 : jy;
+  const prevMonth = jm === 1 ? 12 : jm - 1;
+  const prevDays = getDaysInJalaliMonth(prevYear, prevMonth);
+
+  const nextYear = jm === 12 ? jy + 1 : jy;
+  const nextMonth = jm === 12 ? 1 : jm + 1;
+
+  const formatCell = (y: number, m: number, d: number) =>
+    `${String(y).padStart(4, '0')}/${String(m).padStart(2, '0')}/${String(d).padStart(2, '0')}`;
+
+  const cells: JalaliCalendarCell[] = [];
+
+  for (let i = firstWeekday - 1; i >= 0; i--) {
+    const day = prevDays - i;
+    cells.push({
+      dateJalali: formatCell(prevYear, prevMonth, day),
+      day,
+      inCurrentMonth: false,
+    });
+  }
+
+  for (let day = 1; day <= daysInMonth; day++) {
+    cells.push({
+      dateJalali: formatCell(jy, jm, day),
+      day,
+      inCurrentMonth: true,
+    });
+  }
+
+  let nextDay = 1;
+  while (cells.length < 42) {
+    cells.push({
+      dateJalali: formatCell(nextYear, nextMonth, nextDay),
+      day: nextDay,
+      inCurrentMonth: false,
+    });
+    nextDay++;
+  }
+
+  return cells;
+}
+
+export function shiftJalaliMonth(
+  jy: number,
+  jm: number,
+  deltaMonths: number
+): { year: number; month: number } {
+  const totalMonths = jy * 12 + (jm - 1) + Math.trunc(deltaMonths);
+  const year = Math.floor(totalMonths / 12);
+  const month = ((totalMonths % 12) + 12) % 12 + 1;
+  return { year, month };
+}
+
+export type ReportRangePreset = 'today' | '7d' | '30d' | 'date';
+
+export interface ResolvedReportDateWindow {
+  preset: ReportRangePreset;
+  startDateJalali: string;
+  endDateJalali: string;
+  windowPage: number;
+}
+
+/**
+ * Resolves inclusive [startDateJalali, endDateJalali] for user/admin report filtering.
+ * For '30d', windowPage=1 is [today-29 .. today], windowPage=2 is [today-59 .. today-30], etc.
+ */
+export function resolveReportDateWindow(params: {
+  preset: ReportRangePreset;
+  todayJalali?: string;
+  selectedDateJalali?: string;
+  windowPage?: number;
+}): ResolvedReportDateWindow {
+  const parsedToday = parseJalaliDate(params.todayJalali ?? '');
+  const today =
+    parsedToday.valid && parsedToday.normalized
+      ? parsedToday.normalized
+      : getTodayJalali();
+
+  const safeWindowPage =
+    typeof params.windowPage === 'number' &&
+    Number.isInteger(params.windowPage) &&
+    params.windowPage >= 1
+      ? params.windowPage
+      : 1;
+
+  if (params.preset === 'date') {
+    const parsedSelected = parseJalaliDate(params.selectedDateJalali ?? '');
+    const day =
+      parsedSelected.valid && parsedSelected.normalized
+        ? parsedSelected.normalized
+        : today;
+    return {
+      preset: 'date',
+      startDateJalali: day,
+      endDateJalali: day,
+      windowPage: 1,
+    };
+  }
+
+  if (params.preset === '7d') {
+    return {
+      preset: '7d',
+      startDateJalali: addDaysToJalali(today, -6) ?? today,
+      endDateJalali: today,
+      windowPage: 1,
+    };
+  }
+
+  if (params.preset === '30d') {
+    const endOffset = -(safeWindowPage - 1) * 30;
+    const startOffset = endOffset - 29;
+    return {
+      preset: '30d',
+      startDateJalali: addDaysToJalali(today, startOffset) ?? today,
+      endDateJalali: addDaysToJalali(today, endOffset) ?? today,
+      windowPage: safeWindowPage,
+    };
+  }
+
+  return {
+    preset: 'today',
+    startDateJalali: today,
+    endDateJalali: today,
+    windowPage: 1,
+  };
+}
+

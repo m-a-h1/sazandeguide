@@ -1,0 +1,216 @@
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  allocateDailyReportId,
+  createDailyReportRecord,
+  getUnreadReportsCount,
+  listUserDailyReports,
+} from '../../../db/reportsRepo';
+import {
+  enqueueReportAudioProcessing,
+  enqueueReportTextSummary,
+  recoverStaleProcessingReports,
+} from '../../../lib/reportAi';
+import { storeReportAudio } from '../../../lib/reportAudio';
+import {
+  handleRouteError,
+  requireAuth,
+} from '../../../lib/serverAuth';
+import type { ReportTranscriptionStatus } from '../../../types/app';
+import {
+  detectAudioMimeFromBytes,
+  MAX_REPORT_AUDIO_BYTES,
+  validateDailyReportInput,
+  type AllowedAudioMime,
+} from '../../../utils/dailyReport';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+export async function GET(request: NextRequest) {
+  const { auth, response } = await requireAuth(request, {
+    anyOfSections: ['reports', 'admin_reports'],
+  });
+  if (response || !auth) return response!;
+
+  try {
+    const dateParam = request.nextUrl.searchParams.get('date') ?? undefined;
+    const authorActorType =
+      auth.actorType === 'team_user' ? 'team_user' : 'builder_admin';
+
+    const result = await listUserDailyReports({
+      builderId: auth.dbUserId,
+      authorActorType,
+      authorActorId: auth.actorId,
+      dateJalali: dateParam,
+    });
+
+    recoverStaleProcessingReports(result.reports);
+
+    return NextResponse.json(result);
+  } catch (error) {
+    return handleRouteError(error, 'خطا در دریافت گزارش‌های روزانه.');
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const { auth, response } = await requireAuth(request, {
+    anyOfSections: ['reports', 'admin_reports'],
+  });
+  if (response || !auth) return response!;
+
+  try {
+    const contentType = request.headers.get('content-type') || '';
+
+    let rawTitle: unknown = '';
+    let rawDate: unknown = '';
+    let rawNotes: unknown = '';
+    let rawDuration: unknown = null;
+    let rawProjectId: unknown = null;
+    let audioBuffer: Buffer | null = null;
+    let detectedAudioMime: AllowedAudioMime | null = null;
+
+    if (contentType.includes('multipart/form-data')) {
+      const formData = await request.formData();
+      rawTitle = formData.get('title');
+      rawDate = formData.get('reportDateJalali');
+      rawNotes = formData.get('notes');
+      rawDuration = formData.get('audioDurationSec');
+      rawProjectId = formData.get('projectId');
+
+      const audioEntry = formData.get('audio');
+      if (audioEntry && typeof audioEntry !== 'string' && audioEntry.size > 0) {
+        if (audioEntry.size > MAX_REPORT_AUDIO_BYTES) {
+          return NextResponse.json(
+            { error: 'حجم فایل صوتی نباید بیشتر از ۱۵ مگابایت باشد.' },
+            { status: 400 }
+          );
+        }
+        const arrayBuf = await audioEntry.arrayBuffer();
+        const bytes = new Uint8Array(arrayBuf);
+        const mime = detectAudioMimeFromBytes(bytes, audioEntry.type);
+        if (!mime) {
+          return NextResponse.json(
+            {
+              error:
+                'فرمت فایل صوتی پشتیبانی نمی‌شود. فرمت‌های مجاز: WebM، MP3، M4A، OGG و WAV.',
+            },
+            { status: 400 }
+          );
+        }
+        audioBuffer = Buffer.from(arrayBuf);
+        detectedAudioMime = mime;
+      }
+    } else {
+      const body = await request.json().catch(() => ({}));
+      rawTitle = body?.title;
+      rawDate = body?.reportDateJalali;
+      rawNotes = body?.notes;
+      rawDuration = body?.audioDurationSec;
+      rawProjectId = body?.projectId;
+    }
+
+    const validation = validateDailyReportInput({
+      title: rawTitle,
+      reportDateJalali: rawDate,
+      notes: rawNotes,
+      hasAudio: Boolean(audioBuffer),
+      audioDurationSec: rawDuration,
+      projectId: rawProjectId,
+    });
+
+    if (!validation.valid || !validation.data) {
+      return NextResponse.json(
+        { error: validation.error ?? 'اطلاعات گزارش معتبر نیست.' },
+        { status: 400 }
+      );
+    }
+
+    const authorActorType =
+      auth.actorType === 'team_user' ? 'team_user' : 'builder_admin';
+    const authorKey = `${authorActorType}:${auth.actorId}`;
+    const reportId = await allocateDailyReportId();
+
+    let audioStorage: 'none' | 's3' | 'db' = 'none';
+    let audioKey = '';
+    let transcriptionStatus: ReportTranscriptionStatus = 'none';
+    let transcriptionError = '';
+
+    const hasAudio = Boolean(audioBuffer && detectedAudioMime);
+    if (audioBuffer && detectedAudioMime) {
+      const stored = await storeReportAudio({
+        reportId,
+        builderId: auth.dbUserId,
+        builderName: `builder-${auth.dbUserId}`,
+        authorKey,
+        buffer: audioBuffer,
+        mimeType: detectedAudioMime,
+      });
+      audioStorage = stored.audioStorage;
+      audioKey = stored.audioKey;
+
+      if (!process.env.GEMINI_API_KEY?.trim()) {
+        transcriptionStatus = 'failed';
+        transcriptionError =
+          'کلید سرویس هوش مصنوعی (GEMINI_API_KEY) در تنظیمات سرور وارد نشده است.';
+      } else {
+        transcriptionStatus = 'processing';
+      }
+    }
+
+    const created = await createDailyReportRecord({
+      id: reportId,
+      builderId: auth.dbUserId,
+      authorActorType,
+      authorActorId: auth.actorId,
+      authorName: auth.displayName,
+      authorUsername: auth.username,
+      authorJobTitle: auth.isWorkspaceAdmin
+        ? 'مدیر مجموعه (ادمین)'
+        : auth.jobTitle || 'کاربر تیم',
+      title: validation.data.title,
+      reportDateJalali: validation.data.reportDateJalali,
+      notes: validation.data.notes,
+      hasAudio,
+      audioStorage,
+      audioKey,
+      audioMimeType: detectedAudioMime ?? '',
+      audioDurationSec: validation.data.audioDurationSec,
+      transcript: '',
+      summary: '',
+      transcriptionStatus,
+      transcriptionError,
+      projectId: validation.data.projectId,
+    });
+
+    if (audioBuffer && detectedAudioMime && transcriptionStatus === 'processing') {
+      enqueueReportAudioProcessing({
+        builderId: auth.dbUserId,
+        reportId,
+        audioBuffer,
+        mimeType: detectedAudioMime,
+        reportTitle: validation.data.title,
+        notes: validation.data.notes,
+      });
+    } else if (
+      !hasAudio &&
+      validation.data.notes.length >= 40 &&
+      process.env.GEMINI_API_KEY?.trim()
+    ) {
+      enqueueReportTextSummary({
+        builderId: auth.dbUserId,
+        reportId,
+        reportTitle: validation.data.title,
+        notes: validation.data.notes,
+      });
+    }
+
+    const totalUnreadCount = await getUnreadReportsCount(auth.dbUserId);
+
+    return NextResponse.json(
+      { report: created, totalUnreadCount },
+      { status: 201 }
+    );
+  } catch (error) {
+    return handleRouteError(error, 'ثبت گزارش روزانه انجام نشد.');
+  }
+}

@@ -2,7 +2,7 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { BuilderDashboardApp } from '../../App';
 import type { AuthUser } from '../../context/AuthContext';
-import { getActiveBuilderById } from '../../db/buildersRepo';
+import { getActiveActorAuthContext } from '../../db/teamRepo';
 import { SESSION_COOKIE_NAME, verifySessionToken } from '../../lib/session';
 
 export const dynamic = 'force-dynamic';
@@ -18,13 +18,18 @@ export default async function DashboardPage() {
 
   let initialUser: AuthUser | null = null;
   try {
-    const builder = await getActiveBuilderById(session.userId);
-    if (builder) {
+    const actor = await getActiveActorAuthContext(session);
+    if (actor) {
       initialUser = {
         role: 'builder',
-        userId: builder.id,
-        username: builder.username,
-        displayName: builder.displayName,
+        userId: actor.dbUserId,
+        username: actor.username,
+        displayName: actor.displayName,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        isWorkspaceAdmin: actor.isWorkspaceAdmin,
+        jobTitle: actor.jobTitle,
+        allowedSections: actor.allowedSections,
       };
     }
   } catch {

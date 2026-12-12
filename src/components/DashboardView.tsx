@@ -47,7 +47,13 @@ export function DashboardView({
     activeVersion,
     displayedValuation,
     updateProject,
+    allowedSections,
   } = useWorkspace();
+
+  const canManageProjects = allowedSections.includes('projects');
+  const canViewDetailed = allowedSections.includes('detailed');
+  const canViewExpenses = allowedSections.includes('expenses');
+  const canViewVersions = allowedSections.includes('versions');
 
   const [showAuditDetails, setShowAuditDetails] = useState(false);
   const [aiAnalysis, setAiAnalysis] = useState<AiCostAnalysis | null>(null);
@@ -101,13 +107,15 @@ export function DashboardView({
         <p className="mt-1 text-sm text-slate-500">
           برای شروع، از بخش پروژه‌ها یک پروژهٔ ساختمانی جدید ایجاد کنید.
         </p>
-        <button
-          type="button"
-          onClick={() => onNavigate('projects')}
-          className="mt-4 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
-        >
-          مدیریت پروژه‌ها
-        </button>
+        {canManageProjects && (
+          <button
+            type="button"
+            onClick={() => onNavigate('projects')}
+            className="mt-4 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+          >
+            مدیریت پروژه‌ها
+          </button>
+        )}
       </div>
     );
   }
@@ -195,22 +203,24 @@ export function DashboardView({
               واحد پول این پروژه هنوز مشخص نشده است (تعیین‌نشده). لطفاً واحد پول واقعی مبالغ را تأیید کنید:
             </span>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => updateProject(activeProject.id, { currency: 'تومان' })}
-              className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0"
-            >
-              تنظیم به تومان
-            </button>
-            <button
-              type="button"
-              onClick={() => updateProject(activeProject.id, { currency: 'ریال' })}
-              className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0"
-            >
-              تنظیم به ریال
-            </button>
-          </div>
+          {canManageProjects && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => updateProject(activeProject.id, { currency: 'تومان' })}
+                className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0"
+              >
+                تنظیم به تومان
+              </button>
+              <button
+                type="button"
+                onClick={() => updateProject(activeProject.id, { currency: 'ریال' })}
+                className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0"
+              >
+                تنظیم به ریال
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -513,13 +523,15 @@ export function DashboardView({
               <div className="text-sm font-semibold text-slate-700">
                 متراژ زیربنا ثبت نشده است
               </div>
-              <button
-                type="button"
-                onClick={onOpenEditProject}
-                className="mt-2 text-xs font-semibold text-sky-800 underline underline-offset-4 hover:text-sky-950"
-              >
-                ثبت زیربنای کل و مفید در مشخصات پروژه
-              </button>
+              {canManageProjects && (
+                <button
+                  type="button"
+                  onClick={onOpenEditProject}
+                  className="mt-2 text-xs font-semibold text-sky-800 underline underline-offset-4 hover:text-sky-950"
+                >
+                  ثبت زیربنای کل و مفید در مشخصات پروژه
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -665,13 +677,15 @@ export function DashboardView({
                 <div className="text-slate-600">
                   نیازمند ثبت زیربنای مفید و درصد مشارکت
                 </div>
-                <button
-                  type="button"
-                  onClick={onOpenEditProject}
-                  className="mt-1 text-[11px] font-semibold text-sky-800 underline underline-offset-4 hover:text-sky-950"
-                >
-                  تکمیل مشخصات پروژه
-                </button>
+                {canManageProjects && (
+                  <button
+                    type="button"
+                    onClick={onOpenEditProject}
+                    className="mt-1 text-[11px] font-semibold text-sky-800 underline underline-offset-4 hover:text-sky-950"
+                  >
+                    تکمیل مشخصات پروژه
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -690,23 +704,29 @@ export function DashboardView({
               </h2>
             </div>
             <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => onNavigate('detailed')}
-                className="text-xs font-semibold text-slate-700 hover:text-slate-950 hover:underline whitespace-nowrap shrink-0"
-              >
-                ثبت و گزارش جزئیات
-              </button>
-              <span aria-hidden="true" className="text-slate-300">
-                |
-              </span>
-              <button
-                type="button"
-                onClick={() => onNavigate('expenses')}
-                className="text-xs font-semibold text-sky-800 hover:underline whitespace-nowrap shrink-0"
-              >
-                مشاهده جدول کامل
-              </button>
+              {canViewDetailed && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('detailed')}
+                  className="text-xs font-semibold text-slate-700 hover:text-slate-950 hover:underline whitespace-nowrap shrink-0"
+                >
+                  ثبت و گزارش جزئیات
+                </button>
+              )}
+              {canViewDetailed && canViewExpenses && (
+                <span aria-hidden="true" className="text-slate-300">
+                  |
+                </span>
+              )}
+              {canViewExpenses && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('expenses')}
+                  className="text-xs font-semibold text-sky-800 hover:underline whitespace-nowrap shrink-0"
+                >
+                  مشاهده جدول کامل
+                </button>
+              )}
             </div>
           </div>
 
@@ -764,13 +784,15 @@ export function DashboardView({
                 روند قیمت نسخه‌ها در طول زمان
               </h2>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('versions')}
-              className="text-xs font-semibold text-sky-800 hover:underline"
-            >
-              مقایسه و تاریخچه نسخه‌ها
-            </button>
+            {canViewVersions && (
+              <button
+                type="button"
+                onClick={() => onNavigate('versions')}
+                className="text-xs font-semibold text-sky-800 hover:underline"
+              >
+                مقایسه و تاریخچه نسخه‌ها
+              </button>
+            )}
           </div>
 
           {trendPoints.length <= 1 ? (

@@ -17,7 +17,9 @@ export async function POST(
   request: NextRequest,
   context: { params: Promise<{ projectId: string }> }
 ) {
-  const { auth, response } = await requireAuth(request);
+  const { auth, response } = await requireAuth(request, {
+    anyOfSections: ['versions', 'dashboard', 'expenses'],
+  });
   if (response || !auth) return response!;
 
   try {

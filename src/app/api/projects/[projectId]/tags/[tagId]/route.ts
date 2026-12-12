@@ -18,7 +18,9 @@ export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ projectId: string; tagId: string }> }
 ) {
-  const { auth, response } = await requireAuth(request);
+  const { auth, response } = await requireAuth(request, {
+    anyOfSections: ['detailed', 'expenses'],
+  });
   if (response || !auth) return response!;
 
   try {
@@ -86,7 +88,9 @@ export async function DELETE(
   request: NextRequest,
   context: { params: Promise<{ projectId: string; tagId: string }> }
 ) {
-  const { auth, response } = await requireAuth(request);
+  const { auth, response } = await requireAuth(request, {
+    anyOfSections: ['detailed', 'expenses'],
+  });
   if (response || !auth) return response!;
 
   try {

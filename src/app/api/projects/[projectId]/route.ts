@@ -10,6 +10,7 @@ import {
   requireAuth,
 } from '../../../../lib/serverAuth';
 import { parseJalaliDate } from '../../../../utils/jalali';
+import { hasAnySectionAccess } from '../../../../utils/rbac';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,7 +19,9 @@ export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ projectId: string }> }
 ) {
-  const { auth, response } = await requireAuth(request);
+  const { auth, response } = await requireAuth(request, {
+    anyOfSections: ['projects', 'expenses'],
+  });
   if (response || !auth) return response!;
 
   try {
@@ -32,6 +35,24 @@ export async function PATCH(
     }
 
     const body = await request.json().catch(() => ({}));
+    const bodyKeys =
+      body && typeof body === 'object' && !Array.isArray(body)
+        ? Object.keys(body)
+        : [];
+    const touchesProjectMetadata = bodyKeys.some(
+      (k) => k !== 'draftCategoryRates'
+    );
+    if (
+      touchesProjectMetadata &&
+      !auth.isWorkspaceAdmin &&
+      !hasAnySectionAccess(auth.allowedSections, ['projects'])
+    ) {
+      return NextResponse.json(
+        { error: 'شما مجوز ویرایش مشخصات پروژه را ندارید.' },
+        { status: 403 }
+      );
+    }
+
     const updates: Record<string, unknown> = {};
 
     if (typeof body.name === 'string') {
@@ -208,7 +229,9 @@ export async function DELETE(
   request: NextRequest,
   context: { params: Promise<{ projectId: string }> }
 ) {
-  const { auth, response } = await requireAuth(request);
+  const { auth, response } = await requireAuth(request, {
+    anyOfSections: ['projects'],
+  });
   if (response || !auth) return response!;
 
   try {

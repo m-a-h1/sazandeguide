@@ -25,7 +25,14 @@ export function ProjectsView({
   onSelectAndOpenDashboard,
   onSelectAndOpenDetailed,
 }: ProjectsViewProps) {
-  const { projects, activeProjectId, deleteProject } = useWorkspace();
+  const {
+    projects,
+    activeProjectId,
+    deleteProject,
+    allowedSections,
+  } = useWorkspace();
+  const canOpenDetailed = allowedSections.includes('detailed');
+  const canOpenDashboard = allowedSections.includes('dashboard');
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
 
   return (
@@ -169,14 +176,16 @@ export function ProjectsView({
               </div>
 
               <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => onSelectAndOpenDetailed(proj.id)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                >
-                  <ClipboardList className="h-3.5 w-3.5" />
-                  ثبت و گزارش جزئیات
-                </button>
+                {canOpenDetailed && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectAndOpenDetailed(proj.id)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                  >
+                    <ClipboardList className="h-3.5 w-3.5" />
+                    ثبت و گزارش جزئیات
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onSelectAndOpenDashboard(proj.id)}
@@ -189,7 +198,7 @@ export function ProjectsView({
                   {isActive ? (
                     <>
                       <Check className="h-3.5 w-3.5" />
-                      مشاهدهٔ داشبورد پروژه
+                      {canOpenDashboard ? 'مشاهدهٔ داشبورد پروژه' : 'پروژهٔ فعال'}
                     </>
                   ) : (
                     <>

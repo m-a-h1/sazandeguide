@@ -16,7 +16,9 @@ export async function DELETE(
   request: NextRequest,
   context: { params: Promise<{ invoiceId: string; paymentId: string }> }
 ) {
-  const { auth, response } = await requireAuth(request);
+  const { auth, response } = await requireAuth(request, {
+    anyOfSections: ['treasury'],
+  });
   if (response || !auth) return response!;
 
   try {

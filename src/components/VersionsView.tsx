@@ -37,7 +37,9 @@ export function VersionsView({
     draftValuation,
     updatePricingVersionMeta,
     deletePricingVersion,
+    allowedSections,
   } = useWorkspace();
+  const canInspectExpenses = allowedSections.includes('expenses');
 
   const [detailVersion, setDetailVersion] = useState<PricingVersion | null>(null);
   const [compareLeft, setCompareLeft] = useState<string>('BASE');
@@ -341,13 +343,15 @@ export function VersionsView({
                           <Eye className="h-3 w-3" />
                           جزئیات
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => onInspectInLedger(v.id)}
-                          className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-sky-800 hover:bg-sky-50"
-                        >
-                          جدول اقلام
-                        </button>
+                        {canInspectExpenses && (
+                          <button
+                            type="button"
+                            onClick={() => onInspectInLedger(v.id)}
+                            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-sky-800 hover:bg-sky-50"
+                          >
+                            جدول اقلام
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleExportVersion(v)}

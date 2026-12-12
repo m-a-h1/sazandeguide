@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getActiveBuilderById } from '../db/buildersRepo';
+import { getActiveActorAuthContext } from '../db/teamRepo';
+import type { ActorType, AppSection } from '../types/app';
+import { hasAnySectionAccess } from '../utils/rbac';
 import { DatabaseConfigError } from './mongodb';
 import {
   extractBearerToken,
@@ -10,9 +12,19 @@ import {
 
 export interface VerifiedAuthContext {
   role: 'builder';
+  actorType: ActorType;
+  actorId: number;
   username: string;
   displayName: string;
+  jobTitle: string;
   dbUserId: number;
+  isWorkspaceAdmin: boolean;
+  allowedSections: AppSection[];
+}
+
+export interface RequireAuthOptions {
+  requireAdmin?: boolean;
+  anyOfSections?: AppSection[];
 }
 
 export interface RequireAuthResult {
@@ -60,7 +72,8 @@ function isSameOriginCookieMutation(request: NextRequest): boolean {
 }
 
 export async function requireAuth(
-  request: NextRequest
+  request: NextRequest,
+  options?: RequireAuthOptions
 ): Promise<RequireAuthResult> {
   if (!isSameOriginCookieMutation(request)) {
     return {
@@ -94,24 +107,44 @@ export async function requireAuth(
   }
 
   try {
-    const activeBuilder = await getActiveBuilderById(session.userId);
-    if (!activeBuilder) {
+    const actor = await getActiveActorAuthContext(session);
+    if (!actor) {
       return {
         auth: null,
         response: NextResponse.json(
-          { error: 'حساب سازنده غیرفعال شده یا در دسترس نیست.' },
+          { error: 'حساب کاربری شما غیرفعال شده یا در دسترس نیست.' },
           { status: 401 }
         ),
       };
     }
 
+    if (options?.requireAdmin && !actor.isWorkspaceAdmin) {
+      return {
+        auth: null,
+        response: NextResponse.json(
+          { error: 'این بخش فقط مخصوص مدیر اصلی مجموعه است.' },
+          { status: 403 }
+        ),
+      };
+    }
+
+    if (
+      options?.anyOfSections &&
+      options.anyOfSections.length > 0 &&
+      !actor.isWorkspaceAdmin &&
+      !hasAnySectionAccess(actor.allowedSections, options.anyOfSections)
+    ) {
+      return {
+        auth: null,
+        response: NextResponse.json(
+          { error: 'شما مجوز دسترسی به این بخش را ندارید.' },
+          { status: 403 }
+        ),
+      };
+    }
+
     return {
-      auth: {
-        role: 'builder',
-        username: activeBuilder.username,
-        displayName: activeBuilder.displayName,
-        dbUserId: activeBuilder.id,
-      },
+      auth: actor,
       response: null,
     };
   } catch (error) {

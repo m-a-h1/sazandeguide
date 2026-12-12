@@ -3,6 +3,7 @@ import {
   authenticateBuilder,
   normalizeUsername,
 } from '../../../../db/buildersRepo';
+import { authenticateTeamUser } from '../../../../db/teamRepo';
 import { DatabaseConfigError } from '../../../../lib/mongodb';
 import { safeCompareStrings } from '../../../../lib/password';
 import {
@@ -10,6 +11,7 @@ import {
   getSessionCookieOptions,
   type SessionUser,
 } from '../../../../lib/session';
+import { ALL_BUILDER_SECTIONS } from '../../../../utils/rbac';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -61,6 +63,8 @@ export async function POST(request: NextRequest) {
         userId: 0,
         username: adminUsername.toLowerCase(),
         displayName: 'مدیر کل سامانه',
+        actorType: 'superadmin',
+        actorId: 0,
       };
 
       const token = createSessionToken(sessionUser);
@@ -76,25 +80,74 @@ export async function POST(request: NextRequest) {
       normalizedUsername,
       rawPassword
     );
-    if (!authResult.builder) {
-      if (authResult.reason === 'disabled') {
+
+    let sessionUser: SessionUser | null = null;
+
+    if (authResult.builder) {
+      sessionUser = {
+        role: 'builder',
+        userId: authResult.builder.id,
+        username: authResult.builder.username,
+        displayName: authResult.builder.displayName,
+        actorType: 'builder_admin',
+        actorId: authResult.builder.id,
+        isWorkspaceAdmin: true,
+        jobTitle: 'مدیر مجموعه (ادمین)',
+        allowedSections: [...ALL_BUILDER_SECTIONS],
+      };
+    } else if (authResult.reason === 'disabled') {
+      return NextResponse.json(
+        { error: 'حساب کاربری شما غیرفعال شده است. با مدیر کل تماس بگیرید.' },
+        { status: 401 }
+      );
+    } else {
+      const teamResult = await authenticateTeamUser(
+        normalizedUsername,
+        rawPassword
+      );
+      if (teamResult.reason === 'disabled') {
         return NextResponse.json(
-          { error: 'حساب کاربری شما غیرفعال شده است. با مدیر کل تماس بگیرید.' },
+          {
+            error:
+              'حساب کاربری شما توسط مدیر مجموعه غیرفعال شده است.',
+          },
           { status: 401 }
         );
       }
-      return NextResponse.json(
-        { error: 'نام کاربری یا رمز عبور نادرست است.' },
-        { status: 401 }
-      );
-    }
+      if (teamResult.reason === 'parent_disabled') {
+        return NextResponse.json(
+          { error: 'حساب مجموعه سازنده غیرفعال شده است.' },
+          { status: 401 }
+        );
+      }
+      if (!teamResult.user) {
+        return NextResponse.json(
+          { error: 'نام کاربری یا رمز عبور نادرست است.' },
+          { status: 401 }
+        );
+      }
+      if (teamResult.effectiveSections.length === 0) {
+        return NextResponse.json(
+          {
+            error:
+              'هیچ منو یا بخشی برای حساب کاربری شما فعال نیست. لطفاً با مدیر مجموعه هماهنگ کنید.',
+          },
+          { status: 403 }
+        );
+      }
 
-    const sessionUser: SessionUser = {
-      role: 'builder',
-      userId: authResult.builder.id,
-      username: authResult.builder.username,
-      displayName: authResult.builder.displayName,
-    };
+      sessionUser = {
+        role: 'builder',
+        userId: teamResult.user.builderId,
+        username: teamResult.user.username,
+        displayName: teamResult.user.displayName,
+        actorType: 'team_user',
+        actorId: teamResult.user.id,
+        isWorkspaceAdmin: false,
+        jobTitle: teamResult.jobTitle,
+        allowedSections: teamResult.effectiveSections,
+      };
+    }
 
     const token = createSessionToken(sessionUser);
     const res = NextResponse.json({ user: sessionUser, token });

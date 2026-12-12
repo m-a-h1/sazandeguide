@@ -1,5 +1,7 @@
 import crypto from 'crypto';
 import type { NextRequest } from 'next/server';
+import type { ActorType, AppSection } from '../types/app';
+import { ALL_BUILDER_SECTIONS, sanitizeAllowedSections } from '../utils/rbac';
 
 export const SESSION_COOKIE_NAME = 'saas_session';
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
@@ -11,6 +13,11 @@ export interface SessionUser {
   userId: number;
   username: string;
   displayName: string;
+  actorType?: ActorType;
+  actorId?: number;
+  isWorkspaceAdmin?: boolean;
+  jobTitle?: string;
+  allowedSections?: AppSection[];
 }
 
 interface SessionPayload extends SessionUser {
@@ -106,12 +113,40 @@ export function verifySessionToken(
       return null;
     }
 
-    return {
+    const actorType: ActorType | undefined =
+      parsed.actorType === 'superadmin' ||
+      parsed.actorType === 'builder_admin' ||
+      parsed.actorType === 'team_user'
+        ? parsed.actorType
+        : undefined;
+
+    const result: SessionUser = {
       role: parsed.role,
       userId: parsed.userId,
       username: parsed.username,
       displayName: parsed.displayName,
     };
+
+    if (actorType) result.actorType = actorType;
+    if (typeof parsed.actorId === 'number' && Number.isInteger(parsed.actorId)) {
+      result.actorId = parsed.actorId;
+    }
+    if (typeof parsed.isWorkspaceAdmin === 'boolean') {
+      result.isWorkspaceAdmin = parsed.isWorkspaceAdmin;
+    }
+    if (typeof parsed.jobTitle === 'string') {
+      result.jobTitle = parsed.jobTitle;
+    }
+    if (Array.isArray(parsed.allowedSections)) {
+      result.allowedSections =
+        result.isWorkspaceAdmin === true
+          ? [...ALL_BUILDER_SECTIONS]
+          : sanitizeAllowedSections(parsed.allowedSections, {
+              allowAdminSections: false,
+            });
+    }
+
+    return result;
   } catch {
     return null;
   }

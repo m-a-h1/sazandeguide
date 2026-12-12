@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Building2,
+  ClipboardCheck,
   ClipboardList,
   FolderKanban,
   GitCompare,
@@ -12,14 +13,19 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Mic,
   Plus,
   ReceiptText,
+  ShieldAlert,
+  UserCog,
   X,
 } from 'lucide-react';
 import { AuthProvider, useAuth, type AuthUser } from './context/AuthContext';
 import { WorkspaceProvider, useWorkspace } from './context/WorkspaceContext';
 import type { AppSection, ExpenseItem, Project } from './types/app';
 import { isDetailedExpense } from './utils/detailedExpense';
+import { toPersianDigits } from './utils/jalali';
+import { getDefaultLandingSection } from './utils/rbac';
 import { DashboardView } from './components/DashboardView';
 import { DetailedExpensesView } from './components/DetailedExpensesView';
 import { ExpensesRatesView } from './components/ExpensesRatesView';
@@ -27,6 +33,9 @@ import { TreasuryView } from './components/TreasuryView';
 import { VersionsView } from './components/VersionsView';
 import { CategoriesView } from './components/CategoriesView';
 import { ProjectsView } from './components/ProjectsView';
+import { TeamManagementView } from './components/TeamManagementView';
+import { UserReportsView } from './components/UserReportsView';
+import { AdminReportsView } from './components/AdminReportsView';
 import { ProjectFormModal } from './components/ProjectFormModal';
 import { ManualExpenseModal } from './components/ManualExpenseModal';
 import { DetailedExpenseModal } from './components/DetailedExpenseModal';
@@ -45,6 +54,9 @@ const NAV_ITEMS: Array<{
   { id: 'versions', label: 'نسخه‌های قیمت‌گذاری', icon: GitCompare },
   { id: 'categories', label: 'دسته‌بندی هزینه‌ها', icon: FolderKanban },
   { id: 'projects', label: 'مدیریت پروژه‌ها', icon: Building2 },
+  { id: 'reports', label: 'گزارش روزانه', icon: Mic },
+  { id: 'admin_reports', label: 'گزارش‌های کاربران', icon: ClipboardCheck },
+  { id: 'team', label: 'کاربران و نقش‌ها', icon: UserCog },
 ];
 
 function MainWorkspaceShell() {
@@ -58,6 +70,9 @@ function MainWorkspaceShell() {
     projectCategories,
     projectExpenses,
     setSelectedVersionId,
+    unreadReportsCount,
+    isWorkspaceAdmin,
+    allowedSections,
     storageMode,
     storageError,
     clearStorageError,
@@ -89,8 +104,21 @@ function MainWorkspaceShell() {
   const [newVersionModalOpen, setNewVersionModalOpen] = useState(false);
   const [treasuryCheckNonce, setTreasuryCheckNonce] = useState(0);
   const [treasuryInvoiceNonce, setTreasuryInvoiceNonce] = useState(0);
+  const [teamUserModalNonce, setTeamUserModalNonce] = useState(0);
+
+  const visibleNavItems = NAV_ITEMS.filter((item) =>
+    allowedSections.includes(item.id)
+  );
+
+  useEffect(() => {
+    const landing = getDefaultLandingSection(allowedSections, section);
+    if (landing && landing !== section) {
+      setSection(landing);
+    }
+  }, [allowedSections, section]);
 
   const handleNavClick = (target: AppSection) => {
+    if (!allowedSections.includes(target)) return;
     setSection(target);
     setMobileMenuOpen(false);
   };
@@ -147,38 +175,58 @@ function MainWorkspaceShell() {
               </option>
             ))}
           </select>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingProject(null);
-              setProjectModalOpen(true);
-              setMobileMenuOpen(false);
-            }}
-            className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-sky-800 hover:underline"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            ایجاد پروژهٔ جدید
-          </button>
+          {allowedSections.includes('projects') && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingProject(null);
+                setProjectModalOpen(true);
+                setMobileMenuOpen(false);
+              }}
+              className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-sky-800 hover:underline"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              ایجاد پروژهٔ جدید
+            </button>
+          )}
         </div>
 
         {/* Navigation Links */}
         <nav aria-label="منوی اصلی" className="flex-1 space-y-0.5 p-2">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = section === item.id;
+            const badgeCount =
+              item.id === 'admin_reports' && unreadReportsCount > 0
+                ? unreadReportsCount
+                : 0;
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => handleNavClick(item.id)}
-                className={`flex w-full items-center gap-3 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors whitespace-nowrap ${
+                className={`flex w-full items-center justify-between gap-2 rounded-lg px-3.5 py-1 text-[13px] font-medium transition-colors whitespace-nowrap ${
                   active
                     ? 'bg-slate-900 text-white'
                     : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
                 }`}
               >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
+                <span className="flex items-center gap-3 min-w-0">
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {badgeCount > 0 && (
+                  <span
+                    aria-label={`${toPersianDigits(badgeCount)} گزارش خوانده‌نشده`}
+                    className={`inline-flex min-w-5 items-center justify-center rounded px-1.5 py-0.5 text-[11px] font-bold tabular-nums shrink-0 ${
+                      active
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'bg-red-600 text-white'
+                    }`}
+                  >
+                    {toPersianDigits(badgeCount)}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -186,7 +234,7 @@ function MainWorkspaceShell() {
 
         {/* Storage Status & Builder Account */}
         <div className="shrink-0 border-t border-slate-200 p-3 space-y-2.5 text-xs">
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-1">
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-2 space-y-1">
             <div className="flex items-center gap-1.5 font-semibold text-slate-800">
               <HardDrive className="h-3.5 w-3.5 text-slate-600" />
               <span>وضعیت ذخیره‌سازی</span>
@@ -215,7 +263,10 @@ function MainWorkspaceShell() {
                   {user.displayName}
                 </div>
                 <div className="truncate text-[11px] text-slate-500">
-                  حساب سازنده ({user.username})
+                  {user.isWorkspaceAdmin
+                    ? 'مدیر مجموعه (ادمین)'
+                    : user.jobTitle || 'کاربر تیم'}{' '}
+                  ({user.username})
                 </div>
               </div>
               <button
@@ -249,14 +300,29 @@ function MainWorkspaceShell() {
             <div className="min-w-0 truncate text-sm font-bold text-slate-900">
               {section === 'treasury'
                 ? 'خزانه‌داری و جریان نقد (کل سازنده)'
-                : activeProject
-                  ? activeProject.name
-                  : 'سامانه برآورد ساخت'}
+                : section === 'team'
+                  ? 'مدیریت کاربران و نقش‌های مجموعه'
+                  : section === 'reports'
+                    ? 'گزارش کار روزانه'
+                    : section === 'admin_reports'
+                      ? 'بررسی گزارش‌های کاربران'
+                      : activeProject
+                        ? activeProject.name
+                        : 'سامانه برآورد ساخت'}
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {section === 'treasury' ? (
+            {section === 'team' && isWorkspaceAdmin ? (
+              <button
+                type="button"
+                onClick={() => setTeamUserModalNonce((n) => n + 1)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-4 w-4" />
+                ایجاد کاربر جدید
+              </button>
+            ) : section === 'treasury' && allowedSections.includes('treasury') ? (
               <>
                 <button
                   type="button"
@@ -275,26 +341,35 @@ function MainWorkspaceShell() {
                   ثبت چک
                 </button>
               </>
-            ) : (
+            ) : section === 'reports' || section === 'admin_reports' ? null : (section === 'detailed' || !allowedSections.includes('expenses')) &&
+              allowedSections.includes('detailed') ? (
               <button
                 type="button"
                 onClick={() => {
-                  if (section === 'detailed') {
-                    setEditingDetailedExpense(null);
-                    setDefaultDetailedTagId(null);
-                    setDetailedModalOpen(true);
-                  } else {
-                    setEditingExpense(null);
-                    setManualModalOpen(true);
-                  }
+                  setEditingDetailedExpense(null);
+                  setDefaultDetailedTagId(null);
+                  setDetailedModalOpen(true);
                 }}
                 disabled={!activeProject}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 <Plus className="h-4 w-4" />
-                {section === 'detailed' ? 'ثبت هزینهٔ جزئی' : 'ثبت هزینه'}
+                ثبت هزینهٔ جزئی
               </button>
-            )}
+            ) : allowedSections.includes('expenses') ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingExpense(null);
+                  setManualModalOpen(true);
+                }}
+                disabled={!activeProject}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-4 w-4" />
+                ثبت هزینه
+              </button>
+            ) : null}
           </div>
         </header>
 
@@ -328,98 +403,133 @@ function MainWorkspaceShell() {
         )}
 
         <main className="mx-auto w-full max-w-[1320px] flex-1 p-4 sm:p-6">
-          {section === 'dashboard' && (
-            <DashboardView
-              onNavigate={setSection}
-              onOpenEditProject={() => {
-                if (!activeProject) return;
-                setEditingProject(activeProject);
-                setProjectModalOpen(true);
-              }}
-              onOpenNewVersion={() => setNewVersionModalOpen(true)}
-            />
-          )}
+          {allowedSections.length === 0 ? (
+            <div className="rounded-xl border border-amber-200 bg-white p-10 text-center">
+              <ShieldAlert className="mx-auto h-10 w-10 text-amber-600" />
+              <h2 className="mt-3 text-base font-bold text-slate-900">
+                هنوز بخشی برای حساب شما فعال نشده است
+              </h2>
+              <p className="mt-1 text-xs leading-6 text-slate-500">
+                لطفاً از مدیر مجموعه بخواهید منوها و بخش‌های مجاز حساب کاربری شما را تنظیم کند.
+              </p>
+            </div>
+          ) : (
+            <>
+              {section === 'dashboard' && allowedSections.includes('dashboard') && (
+                <DashboardView
+                  onNavigate={handleNavClick}
+                  onOpenEditProject={() => {
+                    if (!activeProject || !allowedSections.includes('projects')) return;
+                    setEditingProject(activeProject);
+                    setProjectModalOpen(true);
+                  }}
+                  onOpenNewVersion={() => setNewVersionModalOpen(true)}
+                />
+              )}
 
-          {section === 'detailed' && (
-            <DetailedExpensesView
-              onOpenDetailedAdd={(tagId) => {
-                setEditingDetailedExpense(null);
-                setDefaultDetailedTagId(typeof tagId === 'number' ? tagId : null);
-                setDetailedModalOpen(true);
-              }}
-              onOpenDetailedEdit={(exp) => {
-                setEditingDetailedExpense(exp);
-                setDefaultDetailedTagId(null);
-                setDetailedModalOpen(true);
-              }}
-              onNavigate={setSection}
-            />
-          )}
+              {section === 'detailed' && allowedSections.includes('detailed') && (
+                <DetailedExpensesView
+                  onOpenDetailedAdd={(tagId) => {
+                    setEditingDetailedExpense(null);
+                    setDefaultDetailedTagId(typeof tagId === 'number' ? tagId : null);
+                    setDetailedModalOpen(true);
+                  }}
+                  onOpenDetailedEdit={(exp) => {
+                    setEditingDetailedExpense(exp);
+                    setDefaultDetailedTagId(null);
+                    setDetailedModalOpen(true);
+                  }}
+                  onNavigate={handleNavClick}
+                />
+              )}
 
-          {section === 'expenses' && (
-            <ExpensesRatesView
-              onOpenDetailedAdd={() => {
-                setEditingDetailedExpense(null);
-                setDefaultDetailedTagId(null);
-                setDetailedModalOpen(true);
-              }}
-              onOpenManualAdd={() => {
-                setEditingExpense(null);
-                setManualModalOpen(true);
-              }}
-              onOpenManualEdit={(exp) => {
-                if (isDetailedExpense(exp)) {
-                  setEditingDetailedExpense(exp);
-                  setDefaultDetailedTagId(null);
-                  setDetailedModalOpen(true);
-                } else {
-                  setEditingExpense(exp);
-                  setManualModalOpen(true);
-                }
-              }}
-              onOpenExcelImport={() => setExcelModalOpen(true)}
-              onOpenNewVersion={() => setNewVersionModalOpen(true)}
-            />
-          )}
+              {section === 'expenses' && allowedSections.includes('expenses') && (
+                <ExpensesRatesView
+                  onOpenDetailedAdd={() => {
+                    setEditingDetailedExpense(null);
+                    setDefaultDetailedTagId(null);
+                    setDetailedModalOpen(true);
+                  }}
+                  onOpenManualAdd={() => {
+                    setEditingExpense(null);
+                    setManualModalOpen(true);
+                  }}
+                  onOpenManualEdit={(exp) => {
+                    if (isDetailedExpense(exp)) {
+                      setEditingDetailedExpense(exp);
+                      setDefaultDetailedTagId(null);
+                      setDetailedModalOpen(true);
+                    } else {
+                      setEditingExpense(exp);
+                      setManualModalOpen(true);
+                    }
+                  }}
+                  onOpenExcelImport={() => setExcelModalOpen(true)}
+                  onOpenNewVersion={() => setNewVersionModalOpen(true)}
+                />
+              )}
 
-          {section === 'treasury' && (
-            <TreasuryView
-              externalCheckModalNonce={treasuryCheckNonce}
-              externalInvoiceModalNonce={treasuryInvoiceNonce}
-            />
-          )}
+              {section === 'treasury' && allowedSections.includes('treasury') && (
+                <TreasuryView
+                  externalCheckModalNonce={treasuryCheckNonce}
+                  externalInvoiceModalNonce={treasuryInvoiceNonce}
+                />
+              )}
 
-          {section === 'versions' && (
-            <VersionsView
-              onOpenNewVersion={() => setNewVersionModalOpen(true)}
-              onInspectInLedger={(versionId) => {
-                setSelectedVersionId(versionId);
-                setSection('expenses');
-              }}
-            />
-          )}
+              {section === 'versions' && allowedSections.includes('versions') && (
+                <VersionsView
+                  onOpenNewVersion={() => setNewVersionModalOpen(true)}
+                  onInspectInLedger={(versionId) => {
+                    if (!allowedSections.includes('expenses')) return;
+                    setSelectedVersionId(versionId);
+                    setSection('expenses');
+                  }}
+                />
+              )}
 
-          {section === 'categories' && <CategoriesView />}
+              {section === 'categories' && allowedSections.includes('categories') && (
+                <CategoriesView />
+              )}
 
-          {section === 'projects' && (
-            <ProjectsView
-              onOpenNewProject={() => {
-                setEditingProject(null);
-                setProjectModalOpen(true);
-              }}
-              onOpenEditProject={(proj) => {
-                setEditingProject(proj);
-                setProjectModalOpen(true);
-              }}
-              onSelectAndOpenDashboard={(id) => {
-                setActiveProjectId(id);
-                setSection('dashboard');
-              }}
-              onSelectAndOpenDetailed={(id) => {
-                setActiveProjectId(id);
-                setSection('detailed');
-              }}
-            />
+              {section === 'projects' && allowedSections.includes('projects') && (
+                <ProjectsView
+                  onOpenNewProject={() => {
+                    setEditingProject(null);
+                    setProjectModalOpen(true);
+                  }}
+                  onOpenEditProject={(proj) => {
+                    setEditingProject(proj);
+                    setProjectModalOpen(true);
+                  }}
+                  onSelectAndOpenDashboard={(id) => {
+                    setActiveProjectId(id);
+                    if (allowedSections.includes('dashboard')) {
+                      setSection('dashboard');
+                    }
+                  }}
+                  onSelectAndOpenDetailed={(id) => {
+                    setActiveProjectId(id);
+                    if (allowedSections.includes('detailed')) {
+                      setSection('detailed');
+                    }
+                  }}
+                />
+              )}
+
+              {section === 'reports' && allowedSections.includes('reports') && (
+                <UserReportsView />
+              )}
+
+              {section === 'admin_reports' && isWorkspaceAdmin && (
+                <AdminReportsView />
+              )}
+
+              {section === 'team' && isWorkspaceAdmin && (
+                <TeamManagementView
+                  externalUserModalNonce={teamUserModalNonce}
+                />
+              )}
+            </>
           )}
         </main>
       </div>

@@ -179,7 +179,10 @@ export type AppSection =
   | 'expenses'
   | 'versions'
   | 'categories'
-  | 'projects';
+  | 'projects'
+  | 'reports'
+  | 'admin_reports'
+  | 'team';
 
 export type CheckDirection = 'issued' | 'received';
 
@@ -318,3 +321,81 @@ export interface SupplierLedgerSummary {
   trail: MoneyTrailEntry[];
 }
 
+export type ActorType = 'superadmin' | 'builder_admin' | 'team_user';
+
+export interface TeamRole {
+  id: number;
+  builderId: number;
+  name: string;
+  description: string;
+  allowedSections: AppSection[];
+  userCount?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface TeamUser {
+  id: number;
+  builderId: number;
+  displayName: string;
+  username: string;
+  roleId: number | null;
+  roleName: string;
+  useRolePermissions: boolean;
+  customSections: AppSection[];
+  effectiveSections: AppSection[];
+  isActive: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type ReportTranscriptionStatus =
+  | 'none'
+  | 'pending'
+  | 'processing'
+  | 'completed'
+  | 'failed';
+
+export interface DailyReport {
+  id: number;
+  builderId: number;
+  authorActorType: 'builder_admin' | 'team_user';
+  authorActorId: number;
+  authorKey: string;
+  authorName: string;
+  authorUsername: string;
+  authorJobTitle: string;
+  title: string;
+  reportDateJalali: string;
+  notes: string;
+  hasAudio: boolean;
+  audioStorage: 'none' | 's3' | 'db';
+  audioKey: string;
+  audioUrl: string;
+  audioMimeType: string;
+  audioDurationSec: number | null;
+  transcript: string;
+  summary: string;
+  transcriptionStatus: ReportTranscriptionStatus;
+  transcriptionError: string;
+  isRead: boolean;
+  readAt: string | null;
+  readByName: string;
+  projectId: number | null;
+  projectName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReportAuthorSummary {
+  authorKey: string;
+  authorActorType: 'builder_admin' | 'team_user';
+  authorActorId: number;
+  authorName: string;
+  authorUsername: string;
+  authorJobTitle: string;
+  isActive: boolean;
+  unreadCount: number;
+  totalCount: number;
+  latestReportDateJalali: string;
+}

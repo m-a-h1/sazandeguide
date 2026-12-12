@@ -9,11 +9,18 @@ import React, {
   useState,
 } from 'react';
 
+import type { ActorType, AppSection } from '../types/app';
+
 export interface AuthUser {
   role: 'superadmin' | 'builder';
   userId: number;
   username: string;
   displayName: string;
+  actorType?: ActorType;
+  actorId?: number;
+  isWorkspaceAdmin?: boolean;
+  jobTitle?: string;
+  allowedSections?: AppSection[];
 }
 
 export type LoginPortal = 'builder' | 'superadmin';

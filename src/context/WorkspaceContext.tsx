@@ -10,6 +10,7 @@ import React, {
 } from 'react';
 import { useAuth } from './AuthContext';
 import type {
+  AppSection,
   CategoryItem,
   CheckDirection,
   CheckStatus,
@@ -22,9 +23,15 @@ import type {
   ProjectCurrency,
   ProjectStatus,
   ProjectValuation,
+  TeamRole,
+  TeamUser,
   TreasuryCheck,
   TreasuryInvoice,
 } from '../types/app';
+import {
+  ALL_BUILDER_SECTIONS,
+  sanitizeAllowedSections,
+} from '../utils/rbac';
 import {
   buildVersionPayload,
   calculateProjectValuation,
@@ -75,6 +82,23 @@ export interface InvoicePaymentPayload {
   deductedFromCash: boolean;
 }
 
+export interface TeamRoleFormPayload {
+  name: string;
+  description: string;
+  allowedSections: AppSection[];
+}
+
+export interface TeamUserFormPayload {
+  displayName: string;
+  username: string;
+  password?: string;
+  roleId: number | null;
+  roleName: string;
+  useRolePermissions: boolean;
+  customSections: AppSection[];
+  isActive: boolean;
+}
+
 interface WorkspaceContextValue {
   projects: Project[];
   activeProject: Project | null;
@@ -93,6 +117,12 @@ interface WorkspaceContextValue {
   cashBalance: number;
   checks: TreasuryCheck[];
   invoices: TreasuryInvoice[];
+  teamRoles: TeamRole[];
+  teamUsers: TeamUser[];
+  unreadReportsCount: number;
+  setUnreadReportsCount: React.Dispatch<React.SetStateAction<number>>;
+  isWorkspaceAdmin: boolean;
+  allowedSections: AppSection[];
   builderCurrency: ProjectCurrency;
   storageMode: StorageMode;
   storageError: string | null;
@@ -215,6 +245,19 @@ interface WorkspaceContextValue {
     invoiceId: number,
     paymentId: number
   ) => Promise<boolean>;
+
+  createTeamRole: (input: TeamRoleFormPayload) => Promise<TeamRole | null>;
+  updateTeamRole: (
+    roleId: number,
+    input: TeamRoleFormPayload
+  ) => Promise<boolean>;
+  deleteTeamRole: (roleId: number) => Promise<boolean>;
+  createTeamUser: (input: TeamUserFormPayload) => Promise<TeamUser | null>;
+  updateTeamUser: (
+    userId: number,
+    input: TeamUserFormPayload
+  ) => Promise<boolean>;
+  deleteTeamUser: (userId: number) => Promise<boolean>;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
@@ -230,12 +273,27 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [cashBalance, setCashBalance] = useState<number>(0);
   const [checks, setChecks] = useState<TreasuryCheck[]>([]);
   const [invoices, setInvoices] = useState<TreasuryInvoice[]>([]);
+  const [teamRoles, setTeamRoles] = useState<TeamRole[]>([]);
+  const [teamUsers, setTeamUsers] = useState<TeamUser[]>([]);
+  const [unreadReportsCount, setUnreadReportsCount] = useState<number>(0);
   const [activeProjectId, setActiveProjectId] = useState<number | null>(null);
   const [selectedVersionId, setSelectedVersionId] = useState<number | 'draft'>(
     'draft'
   );
   const [storageMode, setStorageMode] = useState<StorageMode>('loading');
   const [storageError, setStorageError] = useState<string | null>(null);
+
+  const isWorkspaceAdmin = Boolean(
+    user && user.role === 'builder' && user.isWorkspaceAdmin === true
+  );
+
+  const allowedSections: AppSection[] = useMemo(() => {
+    if (!user || user.role !== 'builder') return [];
+    if (user.isWorkspaceAdmin === true) return [...ALL_BUILDER_SECTIONS];
+    return sanitizeAllowedSections(user.allowedSections ?? [], {
+      allowAdminSections: false,
+    });
+  }, [user]);
 
   const authFetch = useCallback(
     async (url: string, init?: RequestInit) => {
@@ -268,6 +326,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setCashBalance(0);
       setChecks([]);
       setInvoices([]);
+      setTeamRoles([]);
+      setTeamUsers([]);
+      setUnreadReportsCount(0);
       setActiveProjectId(null);
       setStorageMode('loading');
       return;
@@ -318,6 +379,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         );
         setChecks(Array.isArray(data.checks) ? data.checks : []);
         setInvoices(Array.isArray(data.invoices) ? data.invoices : []);
+        setTeamRoles(Array.isArray(data.teamRoles) ? data.teamRoles : []);
+        setTeamUsers(Array.isArray(data.teamUsers) ? data.teamUsers : []);
+        setUnreadReportsCount(
+          typeof data.unreadReportsCount === 'number'
+            ? data.unreadReportsCount
+            : 0
+        );
         setActiveProjectId((prev) =>
           prev && loadedProjects.some((p) => p.id === prev)
             ? prev
@@ -1268,6 +1336,130 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
+  const refreshTeamData = async () => {
+    const res = await authFetch('/api/team');
+    if (Array.isArray(res.roles)) setTeamRoles(res.roles as TeamRole[]);
+    if (Array.isArray(res.users)) setTeamUsers(res.users as TeamUser[]);
+  };
+
+  const createTeamRole: WorkspaceContextValue['createTeamRole'] = async (
+    input
+  ) => {
+    setStorageError(null);
+    try {
+      const res = await authFetch('/api/team/roles', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      });
+      const created = res.role as TeamRole | undefined;
+      if (created) {
+        setTeamRoles((prev) => [created, ...prev]);
+        return created;
+      }
+      return null;
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : 'ایجاد نقش شغلی انجام نشد.'
+      );
+      return null;
+    }
+  };
+
+  const updateTeamRole: WorkspaceContextValue['updateTeamRole'] = async (
+    roleId,
+    input
+  ) => {
+    setStorageError(null);
+    try {
+      await authFetch(`/api/team/roles/${roleId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      });
+      await refreshTeamData();
+      return true;
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : 'ویرایش نقش شغلی انجام نشد.'
+      );
+      return false;
+    }
+  };
+
+  const deleteTeamRole: WorkspaceContextValue['deleteTeamRole'] = async (
+    roleId
+  ) => {
+    setStorageError(null);
+    try {
+      await authFetch(`/api/team/roles/${roleId}`, { method: 'DELETE' });
+      await refreshTeamData();
+      return true;
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : 'حذف نقش شغلی انجام نشد.'
+      );
+      return false;
+    }
+  };
+
+  const createTeamUser: WorkspaceContextValue['createTeamUser'] = async (
+    input
+  ) => {
+    setStorageError(null);
+    try {
+      const res = await authFetch('/api/team/users', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      });
+      const created = res.user as TeamUser | undefined;
+      if (created) {
+        await refreshTeamData();
+        return created;
+      }
+      return null;
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : 'ایجاد کاربر جدید انجام نشد.'
+      );
+      return null;
+    }
+  };
+
+  const updateTeamUser: WorkspaceContextValue['updateTeamUser'] = async (
+    userId,
+    input
+  ) => {
+    setStorageError(null);
+    try {
+      await authFetch(`/api/team/users/${userId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      });
+      await refreshTeamData();
+      return true;
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : 'ویرایش کاربر انجام نشد.'
+      );
+      return false;
+    }
+  };
+
+  const deleteTeamUser: WorkspaceContextValue['deleteTeamUser'] = async (
+    userId
+  ) => {
+    setStorageError(null);
+    try {
+      await authFetch(`/api/team/users/${userId}`, { method: 'DELETE' });
+      await refreshTeamData();
+      return true;
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : 'حذف کاربر انجام نشد.'
+      );
+      return false;
+    }
+  };
+
   return (
     <WorkspaceContext.Provider
       value={{
@@ -1291,6 +1483,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         cashBalance,
         checks,
         invoices,
+        teamRoles,
+        teamUsers,
+        unreadReportsCount,
+        setUnreadReportsCount,
+        isWorkspaceAdmin,
+        allowedSections,
         builderCurrency,
         storageMode,
         storageError,
@@ -1322,6 +1520,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         deleteInvoice,
         addInvoicePayment,
         deleteInvoicePayment,
+        createTeamRole,
+        updateTeamRole,
+        deleteTeamRole,
+        createTeamUser,
+        updateTeamUser,
+        deleteTeamUser,
       }}
     >
       {children}
