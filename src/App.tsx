@@ -40,6 +40,7 @@ import { ManualExpenseModal } from './components/ManualExpenseModal';
 import { DetailedExpenseModal } from './components/DetailedExpenseModal';
 import { ExcelImportModal } from './components/ExcelImportModal';
 import { NewVersionModal } from './components/NewVersionModal';
+import { PWAInstallButton } from './components/PWAInstallButton';
 
 const NAV_ITEMS: Array<{
   id: AppSection;
@@ -255,6 +256,8 @@ function MainWorkspaceShell() {
             )}
           </div>
 
+          <PWAInstallButton variant="sidebar" />
+
           {user && (
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
@@ -315,6 +318,7 @@ function MainWorkspaceShell() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton variant="header" />
             {section === 'team' && isWorkspaceAdmin ? (
               <button
                 type="button"

@@ -11,6 +11,7 @@ import {
   User,
 } from 'lucide-react';
 import { useAuth, type LoginPortal } from '../context/AuthContext';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface LoginViewProps {
   portal?: LoginPortal;
@@ -155,6 +156,12 @@ export function LoginView({
                   : 'ورود به پنل کاربری'}
             </button>
           </form>
+
+          {!isSuperAdminPortal && (
+            <div className="mt-4">
+              <PWAInstallButton variant="login" />
+            </div>
+          )}
 
           <p className="mt-5 border-t border-slate-100 pt-4 text-center text-xs leading-5 text-slate-500">
             {isSuperAdminPortal

@@ -1,13 +1,38 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import React from 'react';
+import { PWARuntime } from '../components/PWARuntime';
 import './globals.css';
+
+export const viewport: Viewport = {
+  themeColor: '#0f172a',
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+};
 
 export const metadata: Metadata = {
   title: 'سامانه برآورد و مدیریت هزینه‌های ساخت',
   description:
     'سامانه مدیریت هزینه‌های ساخت، ثبت دستی و اکسل، دسته‌بندی منعطف و نسخه‌گذاری قیمت روز پروژه‌های ساختمانی',
+  manifest: '/manifest.webmanifest',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'default',
+    title: 'مدیریت ساخت',
+  },
+  other: {
+    'mobile-web-app-capable': 'yes',
+  },
   icons: {
-    icon: '/favicon.ico',
+    icon: [
+      { url: '/favicon.ico', sizes: 'any' },
+      { url: '/icon.svg', type: 'image/svg+xml' },
+      { url: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+    ],
+    apple: [
+      { url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' },
+    ],
   },
   openGraph: {
     title: 'سامانه برآورد و مدیریت هزینه‌های ساخت',
@@ -41,6 +66,7 @@ export default function RootLayout({
       </head>
       <body className="bg-slate-50 text-slate-900 antialiased selection:bg-sky-100 selection:text-sky-950">
         {children}
+        <PWARuntime />
       </body>
     </html>
   );
