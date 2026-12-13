@@ -63,8 +63,6 @@ export function CheckFormModal({
   const [checkNumber, setCheckNumber] = useState('');
   const [sayadId, setSayadId] = useState('');
   const [bankAccountIdRaw, setBankAccountIdRaw] = useState('');
-  const [bankName, setBankName] = useState('');
-  const [branch, setBranch] = useState('');
   const [amountRaw, setAmountRaw] = useState('');
   const [issueDateJalali, setIssueDateJalali] = useState('');
   const [dueDateJalali, setDueDateJalali] = useState('');
@@ -93,8 +91,6 @@ export function CheckFormModal({
           ? String(initialCheck.bankAccountId)
           : ''
       );
-      setBankName(initialCheck.bankName);
-      setBranch(initialCheck.branch);
       setAmountRaw(String(initialCheck.amount));
       setIssueDateJalali(initialCheck.issueDateJalali);
       setDueDateJalali(initialCheck.dueDateJalali);
@@ -122,8 +118,6 @@ export function CheckFormModal({
       setCheckNumber('');
       setSayadId('');
       setBankAccountIdRaw(defaultAcc ? String(defaultAcc.id) : '');
-      setBankName(defaultAcc ? defaultAcc.bankName : '');
-      setBranch(defaultAcc ? defaultAcc.branch : '');
       setAmountRaw('');
       setIssueDateJalali(today);
       setDueDateJalali(today);
@@ -149,15 +143,6 @@ export function CheckFormModal({
   const selectedBankAccount =
     safeBankAccounts.find((a) => String(a.id) === bankAccountIdRaw) ?? null;
 
-  const handleBankAccountChange = (nextIdStr: string) => {
-    setBankAccountIdRaw(nextIdStr);
-    const acc = safeBankAccounts.find((a) => String(a.id) === nextIdStr);
-    if (acc && (direction === 'issued' || !bankName.trim())) {
-      setBankName(acc.bankName);
-      if (acc.branch) setBranch(acc.branch);
-    }
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -181,17 +166,24 @@ export function CheckFormModal({
       }
     }
 
-    if (status === 'cleared' && safeBankAccounts.length > 0 && !selectedBankAccount) {
-      setError('برای ثبت وضعیت «پاس شده»، انتخاب حساب بانکی مرتبط الزامی است.');
+    if (safeBankAccounts.length > 0 && !selectedBankAccount) {
+      setError('لطفاً حساب بانکی مرتبط با چک را انتخاب کنید.');
       return;
     }
+
+    const derivedBankName = selectedBankAccount
+      ? selectedBankAccount.bankName || selectedBankAccount.title
+      : initialCheck?.bankName ?? '';
+    const derivedBranch = selectedBankAccount
+      ? selectedBankAccount.branch || ''
+      : initialCheck?.branch ?? '';
 
     const validation = validateCheckInput({
       direction,
       checkNumber,
       sayadId,
-      bankName: bankName.trim() || selectedBankAccount?.bankName || '',
-      branch,
+      bankName: derivedBankName,
+      branch: derivedBranch,
       bankAccountId: selectedBankAccount ? selectedBankAccount.id : null,
       bankAccountName: selectedBankAccount
         ? formatBankAccountLabel(selectedBankAccount)
@@ -398,16 +390,16 @@ export function CheckFormModal({
                 className="block text-xs font-semibold text-slate-700"
               >
                 {direction === 'issued'
-                  ? 'حساب بانکی صادرکننده چک'
+                  ? 'حساب بانکی برداشت (صادرکننده)'
                   : 'حساب بانکی واریز / وصول'}{' '}
-                {status === 'cleared' && safeBankAccounts.length > 0 && (
+                {safeBankAccounts.length > 0 && (
                   <span className="text-red-600">*</span>
                 )}
               </label>
               <select
                 id="chk-bank-account"
                 value={bankAccountIdRaw}
-                onChange={(e) => handleBankAccountChange(e.target.value)}
+                onChange={(e) => setBankAccountIdRaw(e.target.value)}
                 className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none"
               >
                 <option value="">
@@ -422,43 +414,11 @@ export function CheckFormModal({
                   </option>
                 ))}
               </select>
-            </div>
-          </div>
-
-          {/* Bank Name & Branch */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label
-                htmlFor="chk-bank"
-                className="block text-xs font-semibold text-slate-700"
-              >
-                نام بانک صادرکننده چک <span className="text-red-600">*</span>
-              </label>
-              <input
-                id="chk-bank"
-                type="text"
-                value={bankName}
-                onChange={(e) => setBankName(e.target.value)}
-                placeholder="مثال: بانک ملت"
-                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="chk-branch"
-                className="block text-xs font-semibold text-slate-700"
-              >
-                نام / کد شعبه
-              </label>
-              <input
-                id="chk-branch"
-                type="text"
-                value={branch}
-                onChange={(e) => setBranch(e.target.value)}
-                placeholder="مثال: شعبه فردوسی"
-                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
-              />
+              {safeBankAccounts.length === 0 && (
+                <p className="mt-1 text-[11px] text-amber-800">
+                  برای انتخاب مستقیم حساب بانکی، ابتدا در بخش «حساب‌های بانکی» خزانه‌داری یک حساب ثبت کنید.
+                </p>
+              )}
             </div>
           </div>
 

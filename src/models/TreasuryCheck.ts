@@ -38,7 +38,7 @@ const TreasuryCheckSchema = new Schema<TreasuryCheckDoc>(
     },
     checkNumber: { type: String, required: true, trim: true },
     sayadId: { type: String, default: '', trim: true },
-    bankName: { type: String, required: true, trim: true },
+    bankName: { type: String, default: '', trim: true },
     branch: { type: String, default: '', trim: true },
     bankAccountId: { type: Number, default: null, index: true },
     bankAccountName: { type: String, default: '', trim: true },

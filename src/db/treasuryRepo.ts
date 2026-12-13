@@ -572,8 +572,9 @@ export async function createTreasuryCheck(
     }
 
     const id = await getNextSequence('treasuryChecks');
-    const resolvedBankName = input.bankName || bankRef.bankName;
-    const resolvedBranch = input.branch || (input.direction === 'issued' ? bankRef.branch : '');
+    const resolvedBankName =
+      bankRef.bankName || input.bankName || bankRef.bankAccountName || '';
+    const resolvedBranch = bankRef.branch || input.branch || '';
 
     const created = await TreasuryCheckModel.create({
       id,
@@ -678,7 +679,9 @@ export async function updateTreasuryCheck(
       );
     }
 
-    const resolvedBankName = input.bankName || bankRef.bankName;
+    const resolvedBankName =
+      bankRef.bankName || input.bankName || bankRef.bankAccountName || '';
+    const resolvedBranch = bankRef.branch || input.branch || '';
     const updated = await TreasuryCheckModel.findOneAndUpdate(
       { id: checkId, userId },
       {
@@ -687,7 +690,7 @@ export async function updateTreasuryCheck(
           checkNumber: input.checkNumber,
           sayadId: input.sayadId,
           bankName: resolvedBankName,
-          branch: input.branch,
+          branch: resolvedBranch,
           bankAccountId: bankRef.bankAccountId,
           bankAccountName: bankRef.bankAccountName,
           amount: input.amount,

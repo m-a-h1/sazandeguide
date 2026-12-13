@@ -101,6 +101,34 @@ test('validateCheckInput validates Sayad 16-digit rule, dates, and settlement da
   assert.equal(validCleared.data?.sayadId, '1234567890123456');
   assert.equal(validCleared.data?.settlementDateJalali, '1405/09/16');
   assert.equal(validCleared.data?.projectId, null);
+
+  const withoutManualBank = validateCheckInput({
+    direction: 'issued',
+    checkNumber: '77100',
+    bankAccountId: 2,
+    bankAccountName: 'جاری ملت',
+    amount: 120_000_000,
+    issueDateJalali: '1405/09/01',
+    dueDateJalali: '1405/09/25',
+    partyId: 5,
+    partyName: 'فولاد البرز',
+    status: 'pending',
+  });
+  assert.equal(withoutManualBank.valid, true);
+  assert.equal(withoutManualBank.data?.bankAccountId, 2);
+  assert.equal(withoutManualBank.data?.bankName, 'جاری ملت');
+
+  const withoutAnyBank = validateCheckInput({
+    direction: 'received',
+    checkNumber: '77101',
+    amount: 50_000_000,
+    issueDateJalali: '1405/09/01',
+    dueDateJalali: '1405/09/25',
+    partyName: 'خریدار واحد ۲',
+    status: 'pending',
+  });
+  assert.equal(withoutAnyBank.valid, true);
+  assert.equal(withoutAnyBank.data?.bankName, '');
 });
 
 test('computeInvoiceSummary handles unpaid, partial, paid, overdue, and bounced check payments', () => {

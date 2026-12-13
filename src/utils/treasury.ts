@@ -297,10 +297,11 @@ export function validateCheckInput(raw: Record<string, unknown>): {
     };
   }
 
-  const bankName = typeof raw.bankName === 'string' ? raw.bankName.trim() : '';
-  if (!bankName) {
-    return { valid: false, error: 'نام بانک الزامی است.' };
-  }
+  const bankAccountNameRaw =
+    typeof raw.bankAccountName === 'string' ? raw.bankAccountName.trim() : '';
+  const bankName =
+    (typeof raw.bankName === 'string' ? raw.bankName.trim() : '') ||
+    bankAccountNameRaw;
 
   const branch = typeof raw.branch === 'string' ? raw.branch.trim().slice(0, 120) : '';
 

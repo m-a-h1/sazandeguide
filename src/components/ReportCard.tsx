@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Download,
   Edit3,
   Eye,
   FileText,
@@ -15,7 +16,12 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import type { DailyReport } from '../types/app';
-import { formatAudioDuration, isReportAiPending } from '../utils/dailyReport';
+import {
+  formatAudioDuration,
+  getAudioExtensionForMime,
+  isReportAiPending,
+  sanitizeAudioMimeType,
+} from '../utils/dailyReport';
 import { formatJalaliDisplay, toPersianDigits } from '../utils/jalali';
 
 interface ReportCardProps {
@@ -52,6 +58,7 @@ export function ReportCard({
   const [transcriptOpen, setTranscriptOpen] = useState(false);
   const [audioBlobUrl, setAudioBlobUrl] = useState<string | null>(null);
   const [audioLoading, setAudioLoading] = useState(false);
+  const [audioDownloading, setAudioDownloading] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -64,22 +71,29 @@ export function ReportCard({
     };
   }, [audioBlobUrl]);
 
+  const fetchAudioBlobUrl = async (): Promise<string | null> => {
+    if (audioBlobUrl) return audioBlobUrl;
+    if (!report.audioUrl) return null;
+    const res = await fetch(report.audioUrl, {
+      credentials: 'include',
+      headers: getAuthHeaders(),
+    });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(errBody.error || 'بارگذاری فایل صوتی انجام نشد.');
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    setAudioBlobUrl(url);
+    return url;
+  };
+
   const handleLoadAndPlayAudio = async () => {
     if (audioBlobUrl || audioLoading || !report.audioUrl) return;
     setAudioLoading(true);
     setAudioError(null);
     try {
-      const res = await fetch(report.audioUrl, {
-        credentials: 'include',
-        headers: getAuthHeaders(),
-      });
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        throw new Error(errBody.error || 'بارگذاری فایل صوتی انجام نشد.');
-      }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      setAudioBlobUrl(url);
+      await fetchAudioBlobUrl();
       if (mode === 'admin' && !report.isRead && onAutoMarkRead) {
         onAutoMarkRead(report);
       }
@@ -89,6 +103,33 @@ export function ReportCard({
       );
     } finally {
       setAudioLoading(false);
+    }
+  };
+
+  const handleDownloadAudio = async () => {
+    if (audioDownloading || !report.audioUrl) return;
+    setAudioDownloading(true);
+    setAudioError(null);
+    try {
+      const url = await fetchAudioBlobUrl();
+      if (!url) return;
+      const sanitizedMime = sanitizeAudioMimeType(report.audioMimeType);
+      const ext = sanitizedMime ? getAudioExtensionForMime(sanitizedMime) : 'webm';
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `voice-report-${report.id}.${ext}`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      if (mode === 'admin' && !report.isRead && onAutoMarkRead) {
+        onAutoMarkRead(report);
+      }
+    } catch (err: unknown) {
+      setAudioError(
+        err instanceof Error ? err.message : 'خطا در دانلود فایل صوتی.'
+      );
+    } finally {
+      setAudioDownloading(false);
     }
   };
 
@@ -288,22 +329,42 @@ export function ReportCard({
       {report.hasAudio && (
         <div className="mt-3 border-t border-slate-100 pt-3">
           {audioBlobUrl ? (
-            <audio
-              controls
-              autoPlay
-              src={audioBlobUrl}
-              className="h-9 w-full"
-            />
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <audio
+                controls
+                autoPlay
+                src={audioBlobUrl}
+                className="h-9 w-full flex-1"
+              />
+              <button
+                type="button"
+                onClick={handleDownloadAudio}
+                disabled={audioDownloading}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <Download className="h-3.5 w-3.5 text-slate-600" />
+                {audioDownloading ? 'در حال آماده سازی...' : 'دانلود صدا'}
+              </button>
+            </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleLoadAndPlayAudio}
-                disabled={audioLoading}
+                disabled={audioLoading || audioDownloading}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap shrink-0"
               >
                 <Volume2 className="h-3.5 w-3.5 text-sky-700" />
                 {audioLoading ? 'در حال بارگذاری صدا...' : 'پخش صدای ضبط‌شده'}
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadAudio}
+                disabled={audioLoading || audioDownloading}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <Download className="h-3.5 w-3.5 text-slate-600" />
+                {audioDownloading ? 'در حال دانلود...' : 'دانلود صدا'}
               </button>
               {audioError && (
                 <span className="text-xs text-red-700">{audioError}</span>

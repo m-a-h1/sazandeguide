@@ -1,14 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDailyReportById } from '../../../../db/reportsRepo';
-import {
-  getSignedReportAudioUrl,
-  loadReportAudioBuffer,
-} from '../../../../lib/reportAudio';
+import { loadReportAudioBuffer } from '../../../../lib/reportAudio';
 import {
   handleRouteError,
   parsePositiveIntId,
   requireAuth,
 } from '../../../../lib/serverAuth';
+import {
+  getAudioExtensionForMime,
+  sanitizeAudioMimeType,
+} from '../../../../utils/dailyReport';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,13 +40,6 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    if (report.audioStorage === 's3') {
-      const signedUrl = await getSignedReportAudioUrl(report);
-      if (signedUrl) {
-        return NextResponse.redirect(signedUrl, 302);
-      }
-    }
-
     const loaded = await loadReportAudioBuffer(report);
     if (!loaded) {
       return NextResponse.json({ error: 'فایل صوتی یافت نشد.' }, { status: 404 });
@@ -54,6 +48,15 @@ export async function GET(request: NextRequest) {
     const buf = loaded.buffer;
     const totalLength = buf.length;
     const mimeType = report.audioMimeType || loaded.mimeType || 'audio/webm';
+    const sanitizedMime = sanitizeAudioMimeType(mimeType);
+    const ext = sanitizedMime ? getAudioExtensionForMime(sanitizedMime) : 'webm';
+    const isDownload = request.nextUrl.searchParams.get('download') === '1';
+    const dispositionHeaders: Record<string, string> = isDownload
+      ? {
+          'Content-Disposition': `attachment; filename="voice-report-${report.id}.${ext}"`,
+        }
+      : {};
+
     const rangeHeader = request.headers.get('range');
 
     if (rangeHeader) {
@@ -79,6 +82,7 @@ export async function GET(request: NextRequest) {
               'Content-Range': `bytes ${start}-${end}/${totalLength}`,
               'Accept-Ranges': 'bytes',
               'Cache-Control': 'private, max-age=300',
+              ...dispositionHeaders,
             },
           });
         }
@@ -92,6 +96,7 @@ export async function GET(request: NextRequest) {
         'Content-Length': String(totalLength),
         'Accept-Ranges': 'bytes',
         'Cache-Control': 'private, max-age=300',
+        ...dispositionHeaders,
       },
     });
   } catch (error) {

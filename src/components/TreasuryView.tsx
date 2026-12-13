@@ -1416,7 +1416,7 @@ export function TreasuryView({
                               {getCheckDirectionLabel(chk.direction)}
                             </div>
                             <div className="mt-0.5 text-[11px] text-slate-600">
-                              {chk.bankAccountName || chk.bankName}
+                              {chk.bankAccountName || chk.bankName || 'حساب تعیین‌نشده'}
                               {chk.branch ? ` (${chk.branch})` : ''}
                             </div>
                           </td>

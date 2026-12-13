@@ -165,7 +165,7 @@ export function CheckStatusModal({
           )}
 
           <div className="text-xs text-slate-600 tabular-nums">
-            <span>بانک: {check.bankName}</span>
+            <span>حساب / بانک: {check.bankAccountName || check.bankName || 'ثبت‌نشده'}</span>
             <span className="mx-2 text-slate-300">·</span>
             <span>سررسید: {formatJalaliDisplay(check.dueDateJalali)}</span>
           </div>
