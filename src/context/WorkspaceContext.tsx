@@ -11,9 +11,12 @@ import React, {
 import { useAuth } from './AuthContext';
 import type {
   AppSection,
+  BankAccount,
   CategoryItem,
   CheckDirection,
   CheckStatus,
+  Counterparty,
+  CounterpartyCategory,
   ExpenseImageAttachment,
   ExpenseItem,
   ExpenseTag,
@@ -47,10 +50,13 @@ export interface CheckFormPayload {
   sayadId: string;
   bankName: string;
   branch: string;
+  bankAccountId: number | null;
+  bankAccountName: string;
   amount: number;
   issueDateJalali: string;
   dueDateJalali: string;
   settlementDateJalali: string;
+  partyId: number | null;
   partyName: string;
   projectId: number | null;
   categoryName: string;
@@ -62,6 +68,7 @@ export interface CheckFormPayload {
 export interface InvoiceFormPayload {
   invoiceNumber: string;
   title: string;
+  supplierId: number | null;
   supplierName: string;
   totalAmount: number;
   issueDateJalali: string;
@@ -77,9 +84,22 @@ export interface InvoicePaymentPayload {
   amount: number;
   method: PaymentMethod;
   checkId: number | null;
+  bankAccountId: number | null;
+  bankAccountName: string;
   referenceNumber: string;
   note: string;
   deductedFromCash: boolean;
+}
+
+export interface BankAccountFormPayload {
+  title: string;
+  bankName: string;
+  branch: string;
+  accountNumber: string;
+  cardNumber: string;
+  sheba: string;
+  balance: number;
+  description: string;
 }
 
 export interface TeamRoleFormPayload {
@@ -115,8 +135,11 @@ interface WorkspaceContextValue {
   draftValuation: ProjectValuation;
   displayedValuation: ProjectValuation;
   cashBalance: number;
+  bankAccounts: BankAccount[];
   checks: TreasuryCheck[];
   invoices: TreasuryInvoice[];
+  counterpartyCategories: CounterpartyCategory[];
+  counterparties: Counterparty[];
   teamRoles: TeamRole[];
   teamUsers: TeamUser[];
   unreadReportsCount: number;
@@ -224,7 +247,42 @@ interface WorkspaceContextValue {
   ) => Promise<boolean>;
   deletePricingVersion: (versionId: number) => Promise<boolean>;
 
-  updateCashBalance: (mode: 'set' | 'adjust', amount: number) => Promise<boolean>;
+  updateCashBalance: (
+    mode: 'set' | 'adjust',
+    amount: number,
+    bankAccountId?: number | null
+  ) => Promise<boolean>;
+  createBankAccount: (input: BankAccountFormPayload) => Promise<BankAccount | null>;
+  updateBankAccount: (
+    accountId: number,
+    input: BankAccountFormPayload
+  ) => Promise<boolean>;
+  deleteBankAccount: (accountId: number) => Promise<boolean>;
+
+  createCounterpartyCategory: (input: {
+    name: string;
+    description: string;
+  }) => Promise<CounterpartyCategory | null>;
+  updateCounterpartyCategory: (
+    categoryId: number,
+    input: { name: string; description: string }
+  ) => Promise<boolean>;
+  deleteCounterpartyCategory: (
+    categoryId: number,
+    targetCategoryId?: number | null
+  ) => Promise<boolean>;
+
+  createCounterparty: (input: {
+    fullName: string;
+    categoryId: number;
+    description: string;
+  }) => Promise<Counterparty | null>;
+  updateCounterparty: (
+    counterpartyId: number,
+    input: { fullName: string; categoryId: number; description: string }
+  ) => Promise<boolean>;
+  deleteCounterparty: (counterpartyId: number) => Promise<boolean>;
+
   createCheck: (input: CheckFormPayload) => Promise<TreasuryCheck | null>;
   updateCheck: (
     checkId: number,
@@ -271,8 +329,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [tags, setTags] = useState<ExpenseTag[]>([]);
   const [versions, setVersions] = useState<PricingVersion[]>([]);
   const [cashBalance, setCashBalance] = useState<number>(0);
+  const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [checks, setChecks] = useState<TreasuryCheck[]>([]);
   const [invoices, setInvoices] = useState<TreasuryInvoice[]>([]);
+  const [counterpartyCategories, setCounterpartyCategories] = useState<
+    CounterpartyCategory[]
+  >([]);
+  const [counterparties, setCounterparties] = useState<Counterparty[]>([]);
   const [teamRoles, setTeamRoles] = useState<TeamRole[]>([]);
   const [teamUsers, setTeamUsers] = useState<TeamUser[]>([]);
   const [unreadReportsCount, setUnreadReportsCount] = useState<number>(0);
@@ -324,8 +387,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setTags([]);
       setVersions([]);
       setCashBalance(0);
+      setBankAccounts([]);
       setChecks([]);
       setInvoices([]);
+      setCounterpartyCategories([]);
+      setCounterparties([]);
       setTeamRoles([]);
       setTeamUsers([]);
       setUnreadReportsCount(0);
@@ -377,8 +443,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setCashBalance(
           typeof data.cashBalance === 'number' ? data.cashBalance : 0
         );
+        setBankAccounts(
+          Array.isArray(data.bankAccounts) ? data.bankAccounts : []
+        );
         setChecks(Array.isArray(data.checks) ? data.checks : []);
         setInvoices(Array.isArray(data.invoices) ? data.invoices : []);
+        setCounterpartyCategories(
+          Array.isArray(data.counterpartyCategories)
+            ? data.counterpartyCategories
+            : []
+        );
+        setCounterparties(
+          Array.isArray(data.counterparties) ? data.counterparties : []
+        );
         setTeamRoles(Array.isArray(data.teamRoles) ? data.teamRoles : []);
         setTeamUsers(Array.isArray(data.teamUsers) ? data.teamUsers : []);
         setUnreadReportsCount(
@@ -1113,23 +1190,288 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       return true;
     };
 
+  const applyTreasuryBalancesFromResponse = (res: {
+    cashBalance?: unknown;
+    bankAccounts?: unknown;
+  }) => {
+    if (typeof res.cashBalance === 'number') {
+      setCashBalance(res.cashBalance);
+    }
+    if (Array.isArray(res.bankAccounts)) {
+      setBankAccounts(res.bankAccounts as BankAccount[]);
+    }
+  };
+
   const updateCashBalance: WorkspaceContextValue['updateCashBalance'] = async (
     mode,
-    amount
+    amount,
+    bankAccountId
   ) => {
     setStorageError(null);
     try {
       const res = await authFetch('/api/treasury/cash-balance', {
         method: 'PATCH',
-        body: JSON.stringify({ mode, amount }),
+        body: JSON.stringify({
+          mode,
+          amount,
+          ...(bankAccountId ? { bankAccountId } : {}),
+        }),
       });
-      if (typeof res.cashBalance === 'number') {
-        setCashBalance(res.cashBalance);
-      }
+      applyTreasuryBalancesFromResponse(res);
       return true;
     } catch (err: unknown) {
       setStorageError(
         err instanceof Error ? err.message : 'به‌روزرسانی موجودی نقدی انجام نشد.'
+      );
+      return false;
+    }
+  };
+
+  const createBankAccount: WorkspaceContextValue['createBankAccount'] = async (
+    input
+  ) => {
+    setStorageError(null);
+    try {
+      const res = await authFetch('/api/treasury/accounts', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      });
+      applyTreasuryBalancesFromResponse(res);
+      return (res.bankAccount as BankAccount) ?? null;
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : 'ثبت حساب بانکی انجام نشد.'
+      );
+      return null;
+    }
+  };
+
+  const updateBankAccount: WorkspaceContextValue['updateBankAccount'] = async (
+    accountId,
+    input
+  ) => {
+    setStorageError(null);
+    try {
+      const res = await authFetch(`/api/treasury/accounts/${accountId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      });
+      applyTreasuryBalancesFromResponse(res);
+      const updatedAcc = res.bankAccount as BankAccount | undefined;
+      if (updatedAcc) {
+        const label =
+          updatedAcc.bankName && !updatedAcc.title.includes(updatedAcc.bankName)
+            ? `${updatedAcc.title} (${updatedAcc.bankName})`
+            : updatedAcc.title;
+        setChecks((prev) =>
+          prev.map((c) =>
+            c.bankAccountId === accountId ? { ...c, bankAccountName: label } : c
+          )
+        );
+        setInvoices((prev) =>
+          prev.map((inv) => ({
+            ...inv,
+            payments: inv.payments.map((p) =>
+              p.bankAccountId === accountId ? { ...p, bankAccountName: label } : p
+            ),
+          }))
+        );
+      }
+      return true;
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : 'ویرایش حساب بانکی انجام نشد.'
+      );
+      return false;
+    }
+  };
+
+  const deleteBankAccount: WorkspaceContextValue['deleteBankAccount'] = async (
+    accountId
+  ) => {
+    setStorageError(null);
+    try {
+      const res = await authFetch(`/api/treasury/accounts/${accountId}`, {
+        method: 'DELETE',
+      });
+      applyTreasuryBalancesFromResponse(res);
+      setChecks((prev) =>
+        prev.map((c) =>
+          c.bankAccountId === accountId ? { ...c, bankAccountId: null } : c
+        )
+      );
+      setInvoices((prev) =>
+        prev.map((inv) => ({
+          ...inv,
+          payments: inv.payments.map((p) =>
+            p.bankAccountId === accountId ? { ...p, bankAccountId: null } : p
+          ),
+        }))
+      );
+      return true;
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : 'حذف حساب بانکی انجام نشد.'
+      );
+      return false;
+    }
+  };
+
+  const refreshCounterpartiesData = async () => {
+    const res = await authFetch('/api/counterparties');
+    if (Array.isArray(res.categories)) {
+      setCounterpartyCategories(res.categories as CounterpartyCategory[]);
+    }
+    if (Array.isArray(res.counterparties)) {
+      setCounterparties(res.counterparties as Counterparty[]);
+    }
+  };
+
+  const createCounterpartyCategory: WorkspaceContextValue['createCounterpartyCategory'] =
+    async (input) => {
+      setStorageError(null);
+      try {
+        const res = await authFetch('/api/counterparties/categories', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        });
+        const created = res.category as CounterpartyCategory | undefined;
+        if (created) {
+          await refreshCounterpartiesData();
+          return created;
+        }
+        return null;
+      } catch (err: unknown) {
+        setStorageError(
+          err instanceof Error ? err.message : 'ایجاد دسته‌بندی انجام نشد.'
+        );
+        return null;
+      }
+    };
+
+  const updateCounterpartyCategory: WorkspaceContextValue['updateCounterpartyCategory'] =
+    async (categoryId, input) => {
+      setStorageError(null);
+      try {
+        await authFetch(`/api/counterparties/categories/${categoryId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(input),
+        });
+        await refreshCounterpartiesData();
+        return true;
+      } catch (err: unknown) {
+        setStorageError(
+          err instanceof Error ? err.message : 'ویرایش دسته‌بندی انجام نشد.'
+        );
+        return false;
+      }
+    };
+
+  const deleteCounterpartyCategory: WorkspaceContextValue['deleteCounterpartyCategory'] =
+    async (categoryId, targetCategoryId = null) => {
+      setStorageError(null);
+      try {
+        await authFetch(`/api/counterparties/categories/${categoryId}`, {
+          method: 'DELETE',
+          body: JSON.stringify(
+            targetCategoryId ? { targetCategoryId } : {}
+          ),
+        });
+        await refreshCounterpartiesData();
+        return true;
+      } catch (err: unknown) {
+        setStorageError(
+          err instanceof Error ? err.message : 'حذف دسته‌بندی انجام نشد.'
+        );
+        return false;
+      }
+    };
+
+  const createCounterparty: WorkspaceContextValue['createCounterparty'] = async (
+    input
+  ) => {
+    setStorageError(null);
+    try {
+      const res = await authFetch('/api/counterparties', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      });
+      const created = res.counterparty as Counterparty | undefined;
+      if (created) {
+        await refreshCounterpartiesData();
+        return created;
+      }
+      return null;
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : 'ثبت طرف‌حساب انجام نشد.'
+      );
+      return null;
+    }
+  };
+
+  const updateCounterparty: WorkspaceContextValue['updateCounterparty'] = async (
+    counterpartyId,
+    input
+  ) => {
+    setStorageError(null);
+    try {
+      const res = await authFetch(`/api/counterparties/${counterpartyId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      });
+      const updated = res.counterparty as Counterparty | undefined;
+      await refreshCounterpartiesData();
+      if (updated) {
+        setChecks((prev) =>
+          prev.map((c) =>
+            c.partyId === counterpartyId
+              ? { ...c, partyName: updated.fullName }
+              : c
+          )
+        );
+        setInvoices((prev) =>
+          prev.map((inv) =>
+            inv.supplierId === counterpartyId
+              ? { ...inv, supplierName: updated.fullName }
+              : inv
+          )
+        );
+      }
+      return true;
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : 'ویرایش طرف‌حساب انجام نشد.'
+      );
+      return false;
+    }
+  };
+
+  const deleteCounterparty: WorkspaceContextValue['deleteCounterparty'] = async (
+    counterpartyId
+  ) => {
+    setStorageError(null);
+    try {
+      await authFetch(`/api/counterparties/${counterpartyId}`, {
+        method: 'DELETE',
+      });
+      await refreshCounterpartiesData();
+      setChecks((prev) =>
+        prev.map((c) =>
+          c.partyId === counterpartyId ? { ...c, partyId: null } : c
+        )
+      );
+      setInvoices((prev) =>
+        prev.map((inv) =>
+          inv.supplierId === counterpartyId
+            ? { ...inv, supplierId: null }
+            : inv
+        )
+      );
+      return true;
+    } catch (err: unknown) {
+      setStorageError(
+        err instanceof Error ? err.message : 'حذف طرف‌حساب انجام نشد.'
       );
       return false;
     }
@@ -1145,9 +1487,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (res.check) {
         setChecks((prev) => [res.check as TreasuryCheck, ...prev]);
       }
-      if (typeof res.cashBalance === 'number') {
-        setCashBalance(res.cashBalance);
-      }
+      applyTreasuryBalancesFromResponse(res);
       return (res.check as TreasuryCheck) ?? null;
     } catch (err: unknown) {
       setStorageError(
@@ -1172,9 +1512,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           prev.map((c) => (c.id === checkId ? (res.check as TreasuryCheck) : c))
         );
       }
-      if (typeof res.cashBalance === 'number') {
-        setCashBalance(res.cashBalance);
-      }
+      applyTreasuryBalancesFromResponse(res);
       return true;
     } catch (err: unknown) {
       setStorageError(
@@ -1199,9 +1537,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           ),
         }))
       );
-      if (typeof res.cashBalance === 'number') {
-        setCashBalance(res.cashBalance);
-      }
+      applyTreasuryBalancesFromResponse(res);
       return true;
     } catch (err: unknown) {
       setStorageError(
@@ -1267,9 +1603,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         method: 'DELETE',
       });
       setInvoices((prev) => prev.filter((inv) => inv.id !== invoiceId));
-      if (typeof res.cashBalance === 'number') {
-        setCashBalance(res.cashBalance);
-      }
+      applyTreasuryBalancesFromResponse(res);
       return true;
     } catch (err: unknown) {
       setStorageError(
@@ -1297,9 +1631,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             )
           );
         }
-        if (typeof res.cashBalance === 'number') {
-          setCashBalance(res.cashBalance);
-        }
+        applyTreasuryBalancesFromResponse(res);
         return true;
       } catch (err: unknown) {
         setStorageError(
@@ -1324,9 +1656,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             )
           );
         }
-        if (typeof res.cashBalance === 'number') {
-          setCashBalance(res.cashBalance);
-        }
+        applyTreasuryBalancesFromResponse(res);
         return true;
       } catch (err: unknown) {
         setStorageError(
@@ -1481,8 +1811,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         draftValuation,
         displayedValuation,
         cashBalance,
+        bankAccounts,
         checks,
         invoices,
+        counterpartyCategories,
+        counterparties,
         teamRoles,
         teamUsers,
         unreadReportsCount,
@@ -1512,6 +1845,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         updatePricingVersionMeta,
         deletePricingVersion,
         updateCashBalance,
+        createBankAccount,
+        updateBankAccount,
+        deleteBankAccount,
+        createCounterpartyCategory,
+        updateCounterpartyCategory,
+        deleteCounterpartyCategory,
+        createCounterparty,
+        updateCounterparty,
+        deleteCounterparty,
         createCheck,
         updateCheck,
         deleteCheck,

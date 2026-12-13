@@ -167,16 +167,99 @@ export function computeCheckCashBalanceDelta(
   return nextContrib - prevContrib;
 }
 
+export interface CheckBalanceSnapshot {
+  direction: CheckDirection;
+  status: CheckStatus;
+  amount: number;
+  bankAccountId?: number | null;
+}
+
+export function computeCheckAccountAdjustments(
+  previous: CheckBalanceSnapshot | null,
+  next: CheckBalanceSnapshot | null
+): {
+  accountDeltas: Array<{ bankAccountId: number; delta: number }>;
+  unlinkedDelta: number;
+} {
+  const accountMap = new Map<number, number>();
+  let unlinkedDelta = 0;
+
+  if (previous) {
+    const prevContrib = getCheckCashContribution(
+      previous.direction,
+      previous.status,
+      previous.amount
+    );
+    if (prevContrib !== 0) {
+      if (typeof previous.bankAccountId === 'number' && previous.bankAccountId > 0) {
+        accountMap.set(
+          previous.bankAccountId,
+          (accountMap.get(previous.bankAccountId) ?? 0) - prevContrib
+        );
+      } else {
+        unlinkedDelta -= prevContrib;
+      }
+    }
+  }
+
+  if (next) {
+    const nextContrib = getCheckCashContribution(
+      next.direction,
+      next.status,
+      next.amount
+    );
+    if (nextContrib !== 0) {
+      if (typeof next.bankAccountId === 'number' && next.bankAccountId > 0) {
+        accountMap.set(
+          next.bankAccountId,
+          (accountMap.get(next.bankAccountId) ?? 0) + nextContrib
+        );
+      } else {
+        unlinkedDelta += nextContrib;
+      }
+    }
+  }
+
+  const accountDeltas = Array.from(accountMap.entries())
+    .map(([bankAccountId, delta]) => ({
+      bankAccountId,
+      delta: Math.round(delta * 100) / 100,
+    }))
+    .filter((entry) => entry.delta !== 0);
+
+  return {
+    accountDeltas,
+    unlinkedDelta: Math.round(unlinkedDelta * 100) / 100,
+  };
+}
+
+function parseOptionalPositiveId(
+  raw: unknown,
+  errorLabel: string
+): { valid: boolean; value: number | null; error?: string } {
+  if (raw === null || raw === undefined || raw === '') {
+    return { valid: true, value: null };
+  }
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    return { valid: false, value: null, error: errorLabel };
+  }
+  return { valid: true, value: parsed };
+}
+
 export interface ValidatedCheckInput {
   direction: CheckDirection;
   checkNumber: string;
   sayadId: string;
   bankName: string;
   branch: string;
+  bankAccountId: number | null;
+  bankAccountName: string;
   amount: number;
   issueDateJalali: string;
   dueDateJalali: string;
   settlementDateJalali: string;
+  partyId: number | null;
   partyName: string;
   projectId: number | null;
   categoryName: string;
@@ -267,24 +350,43 @@ export function validateCheckInput(raw: Record<string, unknown>): {
     settlementDateJalali = settlementCheck.normalized;
   }
 
+  const partyIdCheck = parseOptionalPositiveId(
+    raw.partyId,
+    'طرف‌حساب انتخاب‌شده نامعتبر است.'
+  );
+  if (!partyIdCheck.valid) {
+    return { valid: false, error: partyIdCheck.error };
+  }
+
   const partyName = typeof raw.partyName === 'string' ? raw.partyName.trim() : '';
-  if (!partyName) {
+  if (!partyIdCheck.value && !partyName) {
     return {
       valid: false,
       error:
         raw.direction === 'issued'
-          ? 'نام ذینفع (در وجه) الزامی است.'
-          : 'نام صادرکننده (از طرف) الزامی است.',
+          ? 'انتخاب ذینفع (در وجه) الزامی است.'
+          : 'انتخاب صادرکننده (از طرف) الزامی است.',
     };
   }
 
-  let projectId: number | null = null;
-  if (raw.projectId !== null && raw.projectId !== undefined && raw.projectId !== '') {
-    const parsedPid = Number(raw.projectId);
-    if (!Number.isInteger(parsedPid) || parsedPid <= 0) {
-      return { valid: false, error: 'پروژهٔ انتخاب‌شده نامعتبر است.' };
-    }
-    projectId = parsedPid;
+  const bankAccountCheck = parseOptionalPositiveId(
+    raw.bankAccountId,
+    'حساب بانکی انتخاب‌شده نامعتبر است.'
+  );
+  if (!bankAccountCheck.valid) {
+    return { valid: false, error: bankAccountCheck.error };
+  }
+  const bankAccountName =
+    typeof raw.bankAccountName === 'string'
+      ? raw.bankAccountName.trim().slice(0, 140)
+      : '';
+
+  const projectIdCheck = parseOptionalPositiveId(
+    raw.projectId,
+    'پروژهٔ انتخاب‌شده نامعتبر است.'
+  );
+  if (!projectIdCheck.valid) {
+    return { valid: false, error: projectIdCheck.error };
   }
 
   const categoryName =
@@ -304,12 +406,15 @@ export function validateCheckInput(raw: Record<string, unknown>): {
       sayadId,
       bankName: bankName.slice(0, 100),
       branch,
+      bankAccountId: bankAccountCheck.value,
+      bankAccountName,
       amount: Math.round(amount * 100) / 100,
       issueDateJalali: issueCheck.normalized,
       dueDateJalali: dueCheck.normalized,
       settlementDateJalali,
+      partyId: partyIdCheck.value,
       partyName: partyName.slice(0, 160),
-      projectId,
+      projectId: projectIdCheck.value,
       categoryName,
       status,
       transferredTo,
@@ -321,6 +426,7 @@ export function validateCheckInput(raw: Record<string, unknown>): {
 export interface ValidatedInvoiceInput {
   invoiceNumber: string;
   title: string;
+  supplierId: number | null;
   supplierName: string;
   totalAmount: number;
   issueDateJalali: string;
@@ -341,10 +447,18 @@ export function validateInvoiceInput(raw: Record<string, unknown>): {
     return { valid: false, error: 'عنوان فاکتور یا قرارداد الزامی است.' };
   }
 
+  const supplierIdCheck = parseOptionalPositiveId(
+    raw.supplierId,
+    'تأمین‌کننده یا طرف‌حساب انتخاب‌شده نامعتبر است.'
+  );
+  if (!supplierIdCheck.valid) {
+    return { valid: false, error: supplierIdCheck.error };
+  }
+
   const supplierName =
     typeof raw.supplierName === 'string' ? raw.supplierName.trim() : '';
-  if (!supplierName) {
-    return { valid: false, error: 'نام تأمین‌کننده یا پیمانکار الزامی است.' };
+  if (!supplierIdCheck.value && !supplierName) {
+    return { valid: false, error: 'انتخاب تأمین‌کننده یا پیمانکار الزامی است.' };
   }
 
   const totalAmount = Number(raw.totalAmount);
@@ -375,13 +489,12 @@ export function validateInvoiceInput(raw: Record<string, unknown>): {
     };
   }
 
-  let projectId: number | null = null;
-  if (raw.projectId !== null && raw.projectId !== undefined && raw.projectId !== '') {
-    const parsedPid = Number(raw.projectId);
-    if (!Number.isInteger(parsedPid) || parsedPid <= 0) {
-      return { valid: false, error: 'پروژهٔ انتخاب‌شده نامعتبر است.' };
-    }
-    projectId = parsedPid;
+  const projectIdCheck = parseOptionalPositiveId(
+    raw.projectId,
+    'پروژهٔ انتخاب‌شده نامعتبر است.'
+  );
+  if (!projectIdCheck.valid) {
+    return { valid: false, error: projectIdCheck.error };
   }
 
   const invoiceNumber = normalizeDigits(
@@ -400,11 +513,12 @@ export function validateInvoiceInput(raw: Record<string, unknown>): {
     data: {
       invoiceNumber,
       title: title.slice(0, 200),
+      supplierId: supplierIdCheck.value,
       supplierName: supplierName.slice(0, 160),
       totalAmount: Math.round(totalAmount * 100) / 100,
       issueDateJalali: issueCheck.normalized,
       dueDateJalali: dueCheck.normalized,
-      projectId,
+      projectId: projectIdCheck.value,
       constructionStage,
       description,
       images,
@@ -417,6 +531,8 @@ export interface ValidatedInvoicePaymentInput {
   amount: number;
   method: PaymentMethod;
   checkId: number | null;
+  bankAccountId: number | null;
+  bankAccountName: string;
   referenceNumber: string;
   note: string;
   deductedFromCash: boolean;
@@ -464,11 +580,27 @@ export function validateInvoicePaymentInput(raw: Record<string, unknown>): {
     checkId = parsedCheckId;
   }
 
+  let bankAccountId: number | null = null;
+  if (raw.method !== 'check') {
+    const bankCheck = parseOptionalPositiveId(
+      raw.bankAccountId,
+      'حساب بانکی انتخاب‌شده نامعتبر است.'
+    );
+    if (!bankCheck.valid) {
+      return { valid: false, error: bankCheck.error };
+    }
+    bankAccountId = bankCheck.value;
+  }
+  const bankAccountName =
+    raw.method !== 'check' && typeof raw.bankAccountName === 'string'
+      ? raw.bankAccountName.trim().slice(0, 140)
+      : '';
+
   const referenceNumber = normalizeDigits(
     typeof raw.referenceNumber === 'string' ? raw.referenceNumber.trim().slice(0, 100) : ''
   );
   const note = typeof raw.note === 'string' ? raw.note.trim().slice(0, 400) : '';
-  // Cash/bank transfer can optionally deduct from builder's liquid cash balance; check payments update balance only when the check clears
+  // Cash/bank transfer can deduct from selected bank account (or builder balance); check payments update balance only when the check clears
   const deductedFromCash =
     raw.method === 'check' ? false : Boolean(raw.deductedFromCash);
 
@@ -479,6 +611,8 @@ export function validateInvoicePaymentInput(raw: Record<string, unknown>): {
       amount: Math.round(amount * 100) / 100,
       method: raw.method,
       checkId,
+      bankAccountId,
+      bankAccountName,
       referenceNumber,
       note,
       deductedFromCash,
@@ -713,6 +847,7 @@ export function buildMoneyTrail(params: {
       entries.push({
         uid: `pay-${inv.id}-${p.id}`,
         dateJalali: p.dateJalali,
+        partyId: inv.supplierId ?? null,
         partyName: inv.supplierName,
         projectId: inv.projectId,
         projectName: inv.projectName || 'عمومی (کل سازنده)',
@@ -723,6 +858,8 @@ export function buildMoneyTrail(params: {
         methodLabel: linkedCheck
           ? `چک #${linkedCheck.checkNumber} (${getCheckStatusLabel(linkedCheck.status)})`
           : getPaymentMethodLabel(p.method),
+        bankAccountId: p.bankAccountId ?? linkedCheck?.bankAccountId ?? null,
+        bankAccountName: p.bankAccountName || linkedCheck?.bankAccountName || '',
         invoiceId: inv.id,
         invoiceTitle: inv.title,
         checkId: linkedCheck?.id,
@@ -743,6 +880,7 @@ export function buildMoneyTrail(params: {
         chk.status === 'cleared' && chk.settlementDateJalali
           ? chk.settlementDateJalali
           : chk.issueDateJalali,
+      partyId: chk.partyId ?? null,
       partyName: chk.partyName,
       projectId: chk.projectId,
       projectName: chk.projectName || 'عمومی (کل سازنده)',
@@ -751,6 +889,8 @@ export function buildMoneyTrail(params: {
       amount: chk.amount,
       method: 'check',
       methodLabel: `چک ${getCheckDirectionLabel(chk.direction)} #${chk.checkNumber} (${getCheckStatusLabel(chk.status)})`,
+      bankAccountId: chk.bankAccountId ?? null,
+      bankAccountName: chk.bankAccountName || '',
       checkId: chk.id,
       checkNumber: chk.checkNumber,
       sayadId: chk.sayadId,

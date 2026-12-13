@@ -5,6 +5,7 @@ import {
   buildMoneyTrail,
   buildSupplierSummaries,
   buildUpcomingObligations,
+  computeCheckAccountAdjustments,
   computeCheckCashBalanceDelta,
   computeInvoiceSummary,
   validateCheckInput,
@@ -51,6 +52,24 @@ test('computeCheckCashBalanceDelta updates liquid cash balance on check settleme
   );
 });
 
+test('computeCheckAccountAdjustments handles moving cleared check between bank accounts accurately', () => {
+  const moved = computeCheckAccountAdjustments(
+    { direction: 'issued', status: 'cleared', amount: 100_000_000, bankAccountId: 1 },
+    { direction: 'issued', status: 'cleared', amount: 120_000_000, bankAccountId: 2 }
+  );
+  assert.deepEqual(moved.accountDeltas, [
+    { bankAccountId: 1, delta: 100_000_000 },
+    { bankAccountId: 2, delta: -120_000_000 },
+  ]);
+  assert.equal(moved.unlinkedDelta, 0);
+
+  const sameAcc = computeCheckAccountAdjustments(
+    { direction: 'received', status: 'pending', amount: 80_000_000, bankAccountId: 3 },
+    { direction: 'received', status: 'cleared', amount: 80_000_000, bankAccountId: 3 }
+  );
+  assert.deepEqual(sameAcc.accountDeltas, [{ bankAccountId: 3, delta: 80_000_000 }]);
+});
+
 test('validateCheckInput validates Sayad 16-digit rule, dates, and settlement date on cleared status', () => {
   const invalidSayad = validateCheckInput({
     direction: 'issued',
@@ -94,10 +113,13 @@ test('computeInvoiceSummary handles unpaid, partial, paid, overdue, and bounced 
       sayadId: '',
       bankName: 'ملی',
       branch: '',
+      bankAccountId: 1,
+      bankAccountName: 'جاری ملی',
       amount: 100_000_000,
       issueDateJalali: '1405/09/01',
       dueDateJalali: '1405/09/25',
       settlementDateJalali: '',
+      partyId: 1,
       partyName: 'بتن پاسارگاد',
       projectId: null,
       projectName: '',
@@ -114,10 +136,13 @@ test('computeInvoiceSummary handles unpaid, partial, paid, overdue, and bounced 
       sayadId: '',
       bankName: 'ملی',
       branch: '',
+      bankAccountId: 1,
+      bankAccountName: 'جاری ملی',
       amount: 50_000_000,
       issueDateJalali: '1405/09/01',
       dueDateJalali: '1405/09/10',
       settlementDateJalali: '',
+      partyId: 1,
       partyName: 'بتن پاسارگاد',
       projectId: null,
       projectName: '',
@@ -134,6 +159,7 @@ test('computeInvoiceSummary handles unpaid, partial, paid, overdue, and bounced 
     userId: 1,
     invoiceNumber: 'INV-10',
     title: 'تأمین بتن آماده',
+    supplierId: 1,
     supplierName: 'بتن پاسارگاد',
     totalAmount: 250_000_000,
     issueDateJalali: '1405/09/01',
@@ -166,6 +192,8 @@ test('computeInvoiceSummary handles unpaid, partial, paid, overdue, and bounced 
         amount: 50_000_000,
         method: 'cash',
         checkId: null,
+        bankAccountId: 1,
+        bankAccountName: 'جاری ملی',
         referenceNumber: '',
         note: 'پیش‌پرداخت',
         deductedFromCash: true,
@@ -176,6 +204,8 @@ test('computeInvoiceSummary handles unpaid, partial, paid, overdue, and bounced 
         amount: 100_000_000,
         method: 'check',
         checkId: 1,
+        bankAccountId: null,
+        bankAccountName: '',
         referenceNumber: '',
         note: 'چک قسط اول',
         deductedFromCash: false,
@@ -186,6 +216,8 @@ test('computeInvoiceSummary handles unpaid, partial, paid, overdue, and bounced 
         amount: 50_000_000,
         method: 'check',
         checkId: 2,
+        bankAccountId: null,
+        bankAccountName: '',
         referenceNumber: '',
         note: 'چک برگشتی',
         deductedFromCash: false,
@@ -211,6 +243,8 @@ test('computeInvoiceSummary handles unpaid, partial, paid, overdue, and bounced 
         amount: 100_000_000,
         method: 'bank_transfer',
         checkId: null,
+        bankAccountId: 1,
+        bankAccountName: 'جاری ملی',
         referenceNumber: 'TR-8891',
         note: 'تسویه نهایی',
         deductedFromCash: true,
@@ -267,10 +301,13 @@ test('buildUpcomingObligations groups checks & invoice balances into timeframes 
       sayadId: '',
       bankName: 'ملت',
       branch: '',
+      bankAccountId: 1,
+      bankAccountName: 'جاری ملت',
       amount: 100_000_000,
       issueDateJalali: '1405/08/20',
       dueDateJalali: '1405/09/10', // today (urgent <= 3 days)
       settlementDateJalali: '',
+      partyId: 10,
       partyName: 'آهن‌آلات کاوه',
       projectId: null,
       projectName: '',
@@ -287,10 +324,13 @@ test('buildUpcomingObligations groups checks & invoice balances into timeframes 
       sayadId: '',
       bankName: 'سامان',
       branch: '',
+      bankAccountId: 2,
+      bankAccountName: 'سامان',
       amount: 300_000_000,
       issueDateJalali: '1405/08/25',
       dueDateJalali: '1405/09/13', // +3 days (next7 & urgent <= 3 days)
       settlementDateJalali: '',
+      partyId: 11,
       partyName: 'خریدار واحد ۵',
       projectId: 1,
       projectName: 'برج فردوسی',
@@ -307,10 +347,13 @@ test('buildUpcomingObligations groups checks & invoice balances into timeframes 
       sayadId: '',
       bankName: 'ملی',
       branch: '',
+      bankAccountId: 1,
+      bankAccountName: 'جاری ملت',
       amount: 80_000_000,
       issueDateJalali: '1405/08/10',
       dueDateJalali: '1405/10/20', // +40 days (later)
       settlementDateJalali: '',
+      partyId: 12,
       partyName: 'پیمانکار نما',
       projectId: null,
       projectName: '',
@@ -327,6 +370,7 @@ test('buildUpcomingObligations groups checks & invoice balances into timeframes 
       userId: 1,
       invoiceNumber: 'F-20',
       title: 'تاسیسات برقی',
+      supplierId: 13,
       supplierName: 'الکترو پارس',
       totalAmount: 150_000_000,
       issueDateJalali: '1405/09/01',
@@ -343,6 +387,8 @@ test('buildUpcomingObligations groups checks & invoice balances into timeframes 
           amount: 50_000_000,
           method: 'cash',
           checkId: null,
+          bankAccountId: 1,
+          bankAccountName: 'جاری ملت',
           referenceNumber: '',
           note: '',
           deductedFromCash: true,
@@ -354,6 +400,7 @@ test('buildUpcomingObligations groups checks & invoice balances into timeframes 
       userId: 1,
       invoiceNumber: 'F-21',
       title: 'حمل نخاله',
+      supplierId: 14,
       supplierName: 'پیمانکار حمل',
       totalAmount: 40_000_000,
       issueDateJalali: '1405/08/15',

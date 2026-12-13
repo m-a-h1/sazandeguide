@@ -2,25 +2,36 @@
 
 import React, { useEffect, useState } from 'react';
 import { Wallet, X } from 'lucide-react';
-import type { ProjectCurrency } from '../types/app';
+import type { BankAccount, ProjectCurrency } from '../types/app';
+import { formatBankAccountLabel } from '../utils/counterparties';
 import { normalizeDigits } from '../utils/jalali';
 import { formatCurrencyValue, parseStrictNumericInput } from '../utils/pricing';
 
 interface TreasuryCashBalanceModalProps {
   open: boolean;
   currentBalance: number;
+  bankAccounts?: BankAccount[];
+  initialAccountId?: number | null;
   currency: ProjectCurrency;
   onClose: () => void;
-  onSave: (mode: 'set' | 'adjust', amount: number) => Promise<boolean>;
+  onSave: (
+    mode: 'set' | 'adjust',
+    amount: number,
+    bankAccountId?: number | null
+  ) => Promise<boolean>;
 }
 
 export function TreasuryCashBalanceModal({
   open,
   currentBalance,
+  bankAccounts = [],
+  initialAccountId = null,
   currency,
   onClose,
   onSave,
 }: TreasuryCashBalanceModalProps) {
+  const safeBankAccounts = Array.isArray(bankAccounts) ? bankAccounts : [];
+  const [selectedAccountIdRaw, setSelectedAccountIdRaw] = useState('');
   const [mode, setMode] = useState<'set' | 'adjust'>('set');
   const [adjustSign, setAdjustSign] = useState<1 | -1>(1);
   const [amountRaw, setAmountRaw] = useState('');
@@ -31,23 +42,54 @@ export function TreasuryCashBalanceModal({
     if (!open) return;
     setMode('set');
     setAdjustSign(1);
-    setAmountRaw(currentBalance !== 0 ? String(currentBalance) : '');
     setError(null);
-  }, [open, currentBalance]);
+
+    if (safeBankAccounts.length > 0) {
+      const target =
+        (initialAccountId &&
+          safeBankAccounts.find((a) => a.id === initialAccountId)) ||
+        safeBankAccounts[0];
+      setSelectedAccountIdRaw(String(target.id));
+      setAmountRaw(target.balance !== 0 ? String(target.balance) : '0');
+    } else {
+      setSelectedAccountIdRaw('');
+      setAmountRaw(currentBalance !== 0 ? String(currentBalance) : '');
+    }
+  }, [open, currentBalance, bankAccounts, initialAccountId]);
 
   if (!open) return null;
 
+  const selectedAccount =
+    safeBankAccounts.find((a) => String(a.id) === selectedAccountIdRaw) ?? null;
+  const activeBalance = selectedAccount ? selectedAccount.balance : currentBalance;
+
   const parsed = amountRaw.trim() ? parseStrictNumericInput(amountRaw) : null;
-  const previewBalance =
+  const previewAccountBalance =
     parsed !== null
       ? mode === 'set'
         ? parsed
-        : currentBalance + adjustSign * parsed
-      : currentBalance;
+        : activeBalance + adjustSign * parsed
+      : activeBalance;
+  const previewTotalBalance = selectedAccount
+    ? currentBalance - selectedAccount.balance + previewAccountBalance
+    : previewAccountBalance;
+
+  const handleAccountChange = (nextIdStr: string) => {
+    setSelectedAccountIdRaw(nextIdStr);
+    const acc = safeBankAccounts.find((a) => String(a.id) === nextIdStr);
+    if (acc && mode === 'set') {
+      setAmountRaw(String(acc.balance));
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    if (safeBankAccounts.length > 0 && !selectedAccount) {
+      setError('لطفاً حساب بانکی مورد نظر را انتخاب کنید.');
+      return;
+    }
 
     if (parsed === null || !Number.isFinite(parsed)) {
       setError('لطفاً یک مبلغ عددی معتبر وارد کنید.');
@@ -61,7 +103,11 @@ export function TreasuryCashBalanceModal({
 
     const finalAmount = mode === 'set' ? parsed : adjustSign * parsed;
     setSaving(true);
-    const ok = await onSave(mode, finalAmount);
+    const ok = await onSave(
+      mode,
+      finalAmount,
+      selectedAccount ? selectedAccount.id : null
+    );
     setSaving(false);
 
     if (ok) {
@@ -86,7 +132,7 @@ export function TreasuryCashBalanceModal({
               id="cash-balance-modal-title"
               className="text-base font-bold text-slate-900"
             >
-              تنظیم و تعدیل موجودی نقدی سازنده
+              تنظیم و تعدیل موجودی حساب
             </h2>
           </div>
           <button
@@ -106,11 +152,44 @@ export function TreasuryCashBalanceModal({
             </div>
           )}
 
-          <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
-            <div className="text-slate-500">موجودی فعلی ثبت‌شده در خزانه</div>
-            <div className="mt-1 text-base font-extrabold text-slate-900 tabular-nums">
-              {formatCurrencyValue(currentBalance, currency)}
+          {safeBankAccounts.length > 0 && (
+            <div>
+              <label
+                htmlFor="cash-bank-account-select"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                انتخاب حساب بانکی <span className="text-red-600">*</span>
+              </label>
+              <select
+                id="cash-bank-account-select"
+                value={selectedAccountIdRaw}
+                onChange={(e) => handleAccountChange(e.target.value)}
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-700 focus:outline-none"
+              >
+                {safeBankAccounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {formatBankAccountLabel(acc)} —{' '}
+                    {formatCurrencyValue(acc.balance, currency)}
+                  </option>
+                ))}
+              </select>
             </div>
+          )}
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs space-y-1">
+            <div className="text-slate-500">
+              {selectedAccount
+                ? `موجودی فعلی «${selectedAccount.title}»`
+                : 'موجودی فعلی ثبت‌شده در خزانه'}
+            </div>
+            <div className="text-base font-extrabold text-slate-900 tabular-nums">
+              {formatCurrencyValue(activeBalance, currency)}
+            </div>
+            {selectedAccount && (
+              <div className="text-[11px] text-slate-500 tabular-nums">
+                مجموع کل حساب‌ها: {formatCurrencyValue(currentBalance, currency)}
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2">
@@ -118,7 +197,7 @@ export function TreasuryCashBalanceModal({
               type="button"
               onClick={() => {
                 setMode('set');
-                setAmountRaw(String(currentBalance));
+                setAmountRaw(String(activeBalance));
               }}
               className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
                 mode === 'set'
@@ -179,8 +258,8 @@ export function TreasuryCashBalanceModal({
               {mode === 'set'
                 ? 'مبلغ موجودی جدید'
                 : adjustSign === 1
-                  ? 'مبلغ واریز به صندوق'
-                  : 'مبلغ برداشت از صندوق'}{' '}
+                  ? 'مبلغ واریز به حساب'
+                  : 'مبلغ برداشت از حساب'}{' '}
               ({currency})
             </label>
             <input
@@ -194,11 +273,23 @@ export function TreasuryCashBalanceModal({
             />
           </div>
 
-          <div className="flex items-center justify-between rounded-lg border border-sky-200 bg-sky-50/70 px-4 py-2.5 text-xs tabular-nums">
-            <span className="font-medium text-sky-900">موجودی پس از ثبت:</span>
-            <span className="text-sm font-extrabold text-sky-950">
-              {formatCurrencyValue(previewBalance, currency)}
-            </span>
+          <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-4 py-2.5 text-xs space-y-1 tabular-nums">
+            <div className="flex items-center justify-between">
+              <span className="font-medium text-sky-900">
+                {selectedAccount ? 'موجودی جدید این حساب:' : 'موجودی پس از ثبت:'}
+              </span>
+              <span className="text-sm font-extrabold text-sky-950">
+                {formatCurrencyValue(previewAccountBalance, currency)}
+              </span>
+            </div>
+            {selectedAccount && (
+              <div className="flex items-center justify-between text-[11px] text-sky-900">
+                <span>مجموع کل موجودی خزانه:</span>
+                <span className="font-bold">
+                  {formatCurrencyValue(previewTotalBalance, currency)}
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 pt-4">
@@ -214,7 +305,7 @@ export function TreasuryCashBalanceModal({
               disabled={saving}
               className="rounded-lg bg-slate-900 px-5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
             >
-              {saving ? 'در حال ذخیره...' : 'ثبت موجودی نقدی'}
+              {saving ? 'در حال ذخیره...' : 'ثبت موجودی'}
             </button>
           </div>
         </form>

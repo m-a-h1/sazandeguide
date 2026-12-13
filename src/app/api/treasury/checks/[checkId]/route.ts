@@ -59,6 +59,14 @@ export async function PATCH(
       sayadId: raw.sayadId !== undefined ? raw.sayadId : existing.sayadId,
       bankName: raw.bankName !== undefined ? raw.bankName : existing.bankName,
       branch: raw.branch !== undefined ? raw.branch : existing.branch,
+      bankAccountId:
+        raw.bankAccountId !== undefined
+          ? raw.bankAccountId
+          : existing.bankAccountId,
+      bankAccountName:
+        raw.bankAccountName !== undefined
+          ? raw.bankAccountName
+          : existing.bankAccountName,
       amount: raw.amount !== undefined ? raw.amount : existing.amount,
       issueDateJalali:
         raw.issueDateJalali !== undefined
@@ -72,6 +80,7 @@ export async function PATCH(
         raw.settlementDateJalali !== undefined
           ? raw.settlementDateJalali
           : existing.settlementDateJalali,
+      partyId: raw.partyId !== undefined ? raw.partyId : existing.partyId,
       partyName:
         raw.partyName !== undefined ? raw.partyName : existing.partyName,
       projectId:

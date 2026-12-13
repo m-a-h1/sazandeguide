@@ -4,12 +4,15 @@ import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import type { CheckFormPayload } from '../context/WorkspaceContext';
 import type {
+  BankAccount,
   CheckDirection,
   CheckStatus,
+  Counterparty,
   Project,
   ProjectCurrency,
   TreasuryCheck,
 } from '../types/app';
+import { formatBankAccountLabel } from '../utils/counterparties';
 import { getTodayJalali, normalizeDigits } from '../utils/jalali';
 import { formatCurrencyValue, parseStrictNumericInput } from '../utils/pricing';
 import {
@@ -20,8 +23,10 @@ import {
 
 interface CheckFormModalProps {
   open: boolean;
-  projects: Project[];
-  categorySuggestions: string[];
+  projects?: Project[];
+  counterparties?: Counterparty[];
+  bankAccounts?: BankAccount[];
+  categorySuggestions?: string[];
   currency: ProjectCurrency;
   initialCheck?: TreasuryCheck | null;
   onClose: () => void;
@@ -39,22 +44,31 @@ const DEFAULT_CHECK_CATEGORIES = [
 
 export function CheckFormModal({
   open,
-  projects,
-  categorySuggestions,
+  projects = [],
+  counterparties = [],
+  bankAccounts = [],
+  categorySuggestions = [],
   currency,
   initialCheck,
   onClose,
   onSave,
 }: CheckFormModalProps) {
+  const safeProjects = Array.isArray(projects) ? projects : [];
+  const safeCounterparties = Array.isArray(counterparties) ? counterparties : [];
+  const safeBankAccounts = Array.isArray(bankAccounts) ? bankAccounts : [];
+  const safeCategorySuggestions = Array.isArray(categorySuggestions)
+    ? categorySuggestions
+    : [];
   const [direction, setDirection] = useState<CheckDirection>('issued');
   const [checkNumber, setCheckNumber] = useState('');
   const [sayadId, setSayadId] = useState('');
+  const [bankAccountIdRaw, setBankAccountIdRaw] = useState('');
   const [bankName, setBankName] = useState('');
   const [branch, setBranch] = useState('');
   const [amountRaw, setAmountRaw] = useState('');
   const [issueDateJalali, setIssueDateJalali] = useState('');
   const [dueDateJalali, setDueDateJalali] = useState('');
-  const [partyName, setPartyName] = useState('');
+  const [partySelectionRaw, setPartySelectionRaw] = useState('');
   const [projectIdRaw, setProjectIdRaw] = useState('');
   const [categoryName, setCategoryName] = useState('');
   const [status, setStatus] = useState<CheckStatus>('pending');
@@ -74,12 +88,26 @@ export function CheckFormModal({
       setDirection(initialCheck.direction);
       setCheckNumber(initialCheck.checkNumber);
       setSayadId(initialCheck.sayadId);
+      setBankAccountIdRaw(
+        initialCheck.bankAccountId !== null
+          ? String(initialCheck.bankAccountId)
+          : ''
+      );
       setBankName(initialCheck.bankName);
       setBranch(initialCheck.branch);
       setAmountRaw(String(initialCheck.amount));
       setIssueDateJalali(initialCheck.issueDateJalali);
       setDueDateJalali(initialCheck.dueDateJalali);
-      setPartyName(initialCheck.partyName);
+      if (initialCheck.partyId !== null) {
+        setPartySelectionRaw(String(initialCheck.partyId));
+      } else if (initialCheck.partyName) {
+        const matched = safeCounterparties.find(
+          (cp) => cp.fullName === initialCheck.partyName
+        );
+        setPartySelectionRaw(matched ? String(matched.id) : '__legacy__');
+      } else {
+        setPartySelectionRaw('');
+      }
       setProjectIdRaw(
         initialCheck.projectId !== null ? String(initialCheck.projectId) : ''
       );
@@ -89,15 +117,17 @@ export function CheckFormModal({
       setTransferredTo(initialCheck.transferredTo);
       setDescription(initialCheck.description);
     } else {
+      const defaultAcc = safeBankAccounts[0] ?? null;
       setDirection('issued');
       setCheckNumber('');
       setSayadId('');
-      setBankName('');
-      setBranch('');
+      setBankAccountIdRaw(defaultAcc ? String(defaultAcc.id) : '');
+      setBankName(defaultAcc ? defaultAcc.bankName : '');
+      setBranch(defaultAcc ? defaultAcc.branch : '');
       setAmountRaw('');
       setIssueDateJalali(today);
       setDueDateJalali(today);
-      setPartyName('');
+      setPartySelectionRaw('');
       setProjectIdRaw('');
       setCategoryName('');
       setStatus('pending');
@@ -105,7 +135,7 @@ export function CheckFormModal({
       setTransferredTo('');
       setDescription('');
     }
-  }, [open, initialCheck]);
+  }, [open, initialCheck, counterparties, bankAccounts]);
 
   if (!open) return null;
 
@@ -113,8 +143,20 @@ export function CheckFormModal({
     ? parseStrictNumericInput(amountRaw)
     : null;
   const allCategories = Array.from(
-    new Set([...categorySuggestions, ...DEFAULT_CHECK_CATEGORIES])
+    new Set([...safeCategorySuggestions, ...DEFAULT_CHECK_CATEGORIES])
   );
+
+  const selectedBankAccount =
+    safeBankAccounts.find((a) => String(a.id) === bankAccountIdRaw) ?? null;
+
+  const handleBankAccountChange = (nextIdStr: string) => {
+    setBankAccountIdRaw(nextIdStr);
+    const acc = safeBankAccounts.find((a) => String(a.id) === nextIdStr);
+    if (acc && (direction === 'issued' || !bankName.trim())) {
+      setBankName(acc.bankName);
+      if (acc.branch) setBranch(acc.branch);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -125,17 +167,41 @@ export function CheckFormModal({
       return;
     }
 
+    let partyId: number | null = null;
+    let partyName = '';
+    if (partySelectionRaw === '__legacy__' && initialCheck?.partyName) {
+      partyName = initialCheck.partyName;
+    } else if (partySelectionRaw) {
+      const selectedParty = safeCounterparties.find(
+        (cp) => String(cp.id) === partySelectionRaw
+      );
+      if (selectedParty) {
+        partyId = selectedParty.id;
+        partyName = selectedParty.fullName;
+      }
+    }
+
+    if (status === 'cleared' && safeBankAccounts.length > 0 && !selectedBankAccount) {
+      setError('برای ثبت وضعیت «پاس شده»، انتخاب حساب بانکی مرتبط الزامی است.');
+      return;
+    }
+
     const validation = validateCheckInput({
       direction,
       checkNumber,
       sayadId,
-      bankName,
+      bankName: bankName.trim() || selectedBankAccount?.bankName || '',
       branch,
+      bankAccountId: selectedBankAccount ? selectedBankAccount.id : null,
+      bankAccountName: selectedBankAccount
+        ? formatBankAccountLabel(selectedBankAccount)
+        : '',
       amount: parsedAmount,
       issueDateJalali,
       dueDateJalali,
       settlementDateJalali:
         status === 'cleared' ? settlementDateJalali : '',
+      partyId,
       partyName,
       projectId: projectIdRaw ? Number(projectIdRaw) : null,
       categoryName,
@@ -177,7 +243,7 @@ export function CheckFormModal({
               {initialCheck ? 'ویرایش مشخصات چک' : 'ثبت چک جدید'}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              چک‌ها در سطح کل کسب‌وکار سازنده مدیریت می‌شوند و با ثبت وضعیت «پاس شده»، موجودی نقدی خودکار به‌روزرسانی می‌شود.
+              طرف‌حساب و حساب بانکی مرتبط را انتخاب کنید؛ با ثبت وضعیت «پاس شده»، موجودی حساب بانکی انتخاب‌شده خودکار به‌روزرسانی می‌شود.
             </p>
           </div>
           <button
@@ -281,14 +347,92 @@ export function CheckFormModal({
             </div>
           </div>
 
-          {/* Bank, Branch, Party Name */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {/* Counterparty Select & Bank Account Select */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="chk-party"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                {direction === 'issued' ? 'در وجه (ذینفع)' : 'از طرف (صادرکننده)'}{' '}
+                <span className="text-red-600">*</span>
+              </label>
+              <select
+                id="chk-party"
+                value={partySelectionRaw}
+                onChange={(e) => setPartySelectionRaw(e.target.value)}
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none"
+              >
+                <option value="">
+                  {safeCounterparties.length === 0
+                    ? 'ابتدا طرف‌حساب را در بخش طرف‌حساب‌ها بسازید...'
+                    : 'طرف‌حساب را انتخاب کنید...'}
+                </option>
+                {initialCheck &&
+                  initialCheck.partyId === null &&
+                  initialCheck.partyName &&
+                  !safeCounterparties.some(
+                    (c) => c.fullName === initialCheck.partyName
+                  ) && (
+                    <option value="__legacy__">
+                      {initialCheck.partyName} (ثبت‌شده قبلی)
+                    </option>
+                  )}
+                {safeCounterparties.map((cp) => (
+                  <option key={cp.id} value={cp.id}>
+                    {cp.fullName}
+                    {cp.categoryName ? ` (${cp.categoryName})` : ''}
+                  </option>
+                ))}
+              </select>
+              {safeCounterparties.length === 0 && (
+                <p className="mt-1 text-[11px] text-amber-800">
+                  برای انتخاب از فهرست، ابتدا از منوی «طرف‌حساب‌ها و همکاران» افراد یا شرکت‌ها را ثبت کنید.
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="chk-bank-account"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                {direction === 'issued'
+                  ? 'حساب بانکی صادرکننده چک'
+                  : 'حساب بانکی واریز / وصول'}{' '}
+                {status === 'cleared' && safeBankAccounts.length > 0 && (
+                  <span className="text-red-600">*</span>
+                )}
+              </label>
+              <select
+                id="chk-bank-account"
+                value={bankAccountIdRaw}
+                onChange={(e) => handleBankAccountChange(e.target.value)}
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none"
+              >
+                <option value="">
+                  {safeBankAccounts.length === 0
+                    ? 'حساب بانکی ثبت نشده (اختیاری)'
+                    : 'انتخاب حساب بانکی...'}
+                </option>
+                {safeBankAccounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {formatBankAccountLabel(acc)} —{' '}
+                    {formatCurrencyValue(acc.balance, currency)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Bank Name & Branch */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label
                 htmlFor="chk-bank"
                 className="block text-xs font-semibold text-slate-700"
               >
-                نام بانک <span className="text-red-600">*</span>
+                نام بانک صادرکننده چک <span className="text-red-600">*</span>
               </label>
               <input
                 id="chk-bank"
@@ -313,28 +457,6 @@ export function CheckFormModal({
                 value={branch}
                 onChange={(e) => setBranch(e.target.value)}
                 placeholder="مثال: شعبه فردوسی"
-                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="chk-party"
-                className="block text-xs font-semibold text-slate-700"
-              >
-                {direction === 'issued' ? 'در وجه (ذینفع)' : 'از طرف (صادرکننده)'}{' '}
-                <span className="text-red-600">*</span>
-              </label>
-              <input
-                id="chk-party"
-                type="text"
-                value={partyName}
-                onChange={(e) => setPartyName(e.target.value)}
-                placeholder={
-                  direction === 'issued'
-                    ? 'نام تأمین‌کننده یا پیمانکار'
-                    : 'نام خریدار یا کارفرما'
-                }
                 className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
               />
             </div>
@@ -423,8 +545,8 @@ export function CheckFormModal({
               <p className="mt-1.5 text-[11px] text-emerald-900">
                 با ثبت وضعیت «پاس شده»، مبلغ این چک{' '}
                 {direction === 'received'
-                  ? 'به موجودی نقدی اضافه'
-                  : 'از موجودی نقدی کسر'}{' '}
+                  ? 'به موجودی حساب انتخاب‌شده اضافه'
+                  : 'از موجودی حساب انتخاب‌شده کسر'}{' '}
                 می‌شود.
               </p>
             </div>
@@ -465,7 +587,7 @@ export function CheckFormModal({
                 className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none"
               >
                 <option value="">عمومی (مربوط به کل سازنده)</option>
-                {projects.map((p) => (
+                {safeProjects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                   </option>

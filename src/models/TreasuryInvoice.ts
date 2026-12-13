@@ -8,6 +8,8 @@ export interface InvoicePaymentSubdoc {
   amount: number;
   method: PaymentMethod;
   checkId: number | null;
+  bankAccountId: number | null;
+  bankAccountName: string;
   referenceNumber: string;
   note: string;
   deductedFromCash: boolean;
@@ -19,6 +21,7 @@ export interface TreasuryInvoiceDoc {
   userId: number;
   invoiceNumber: string;
   title: string;
+  supplierId: number | null;
   supplierName: string;
   totalAmount: number;
   issueDateJalali: string;
@@ -56,6 +59,8 @@ const InvoicePaymentSchema = new Schema<InvoicePaymentSubdoc>(
       enum: ['cash', 'bank_transfer', 'check'],
     },
     checkId: { type: Number, default: null },
+    bankAccountId: { type: Number, default: null },
+    bankAccountName: { type: String, default: '', trim: true },
     referenceNumber: { type: String, default: '', trim: true },
     note: { type: String, default: '', trim: true },
     deductedFromCash: { type: Boolean, default: false },
@@ -70,6 +75,7 @@ const TreasuryInvoiceSchema = new Schema<TreasuryInvoiceDoc>(
     userId: { type: Number, required: true, index: true },
     invoiceNumber: { type: String, default: '', trim: true },
     title: { type: String, required: true, trim: true },
+    supplierId: { type: Number, default: null, index: true },
     supplierName: { type: String, required: true, trim: true },
     totalAmount: { type: Number, required: true },
     issueDateJalali: { type: String, required: true },

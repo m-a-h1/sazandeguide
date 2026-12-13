@@ -35,6 +35,7 @@ export async function GET(request: NextRequest) {
     const canSeeExpenses = allow(['dashboard', 'detailed', 'expenses', 'versions']);
     const canSeeVersions = allow(['dashboard', 'versions']);
     const canSeeTreasury = allow(['treasury']);
+    const canSeeCounterparties = allow(['counterparties', 'treasury']);
 
     return NextResponse.json({
       projects: workspace.projects,
@@ -43,8 +44,13 @@ export async function GET(request: NextRequest) {
       tags: canSeeExpenses ? workspace.tags : [],
       versions: canSeeVersions ? workspace.versions : [],
       cashBalance: canSeeTreasury ? workspace.cashBalance : 0,
+      bankAccounts: canSeeTreasury ? workspace.bankAccounts : [],
       checks: canSeeTreasury ? workspace.checks : [],
       invoices: canSeeTreasury ? workspace.invoices : [],
+      counterpartyCategories: canSeeCounterparties
+        ? workspace.counterpartyCategories
+        : [],
+      counterparties: canSeeCounterparties ? workspace.counterparties : [],
       teamRoles: teamData ? teamData.roles : [],
       teamUsers: teamData ? teamData.users : [],
       unreadReportsCount,

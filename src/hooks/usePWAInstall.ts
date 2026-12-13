@@ -5,6 +5,7 @@ import {
   detectAndroidDevice,
   detectIOSDevice,
   isStandaloneDisplayMode,
+  resolveEffectiveOnlineState,
   resolveInstallMode,
 } from '../utils/pwa';
 
@@ -103,19 +104,70 @@ export function usePWAInstall() {
 }
 
 export function useOnlineStatus() {
-  const [isOnline, setIsOnline] = useState(
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
+  // Default optimistic until an active connectivity probe confirms offline
+  const [isOnline, setIsOnline] = useState(true);
 
   useEffect(() => {
-    setIsOnline(navigator.onLine);
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
+    let active = true;
+    let currentAbort: AbortController | null = null;
+
+    const verifyConnectivity = async (navOnlineHint: boolean) => {
+      if (navOnlineHint) {
+        if (active) setIsOnline(true);
+        return;
+      }
+
+      currentAbort?.abort();
+      const controller = new AbortController();
+      currentAbort = controller;
+      const timer = window.setTimeout(() => controller.abort(), 3500);
+
+      try {
+        const res = await fetch(`/manifest.webmanifest?ping=${Date.now()}`, {
+          method: 'HEAD',
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (!active) return;
+        setIsOnline(
+          resolveEffectiveOnlineState({
+            navigatorOnline: navOnlineHint,
+            probeSucceeded: res.status < 500,
+          })
+        );
+      } catch {
+        if (!active) return;
+        setIsOnline(
+          resolveEffectiveOnlineState({
+            navigatorOnline: navOnlineHint,
+            probeSucceeded: false,
+          })
+        );
+      } finally {
+        window.clearTimeout(timer);
+      }
+    };
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      void verifyConnectivity(false);
+    } else {
+      setIsOnline(true);
+    }
+
+    const handleOnline = () => {
+      currentAbort?.abort();
+      setIsOnline(true);
+    };
+    const handleOffline = () => {
+      void verifyConnectivity(false);
+    };
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
     return () => {
+      active = false;
+      currentAbort?.abort();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
@@ -123,3 +175,4 @@ export function useOnlineStatus() {
 
   return isOnline;
 }
+

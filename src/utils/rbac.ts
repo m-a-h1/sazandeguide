@@ -26,7 +26,12 @@ export const SECTION_DEFINITIONS: SectionDefinition[] = [
   {
     id: 'treasury',
     label: 'خزانه‌داری و جریان نقد',
-    description: 'مدیریت چک‌ها، فاکتورها و پرداخت مرحله‌ای، موجودی نقدی و سررسیدها',
+    description: 'مدیریت چک‌ها، فاکتورها و پرداخت مرحله‌ای، حساب‌های بانکی و سررسیدها',
+  },
+  {
+    id: 'counterparties',
+    label: 'طرف‌حساب‌ها و همکاران',
+    description: 'تعریف دسته‌بندی‌ها و مدیریت پیمانکاران، تأمین‌کنندگان، خریداران و افراد همکار',
   },
   {
     id: 'versions',
@@ -85,8 +90,8 @@ export interface RolePresetTemplate {
 export const ROLE_PRESET_TEMPLATES: RolePresetTemplate[] = [
   {
     name: 'حسابدار و خزانه‌دار',
-    description: 'دسترسی کامل به خزانه‌داری، چک‌ها، فاکتورها، هزینه‌ها و گزارش روزانه',
-    allowedSections: ['dashboard', 'treasury', 'expenses', 'reports'],
+    description: 'دسترسی کامل به خزانه‌داری، طرف‌حساب‌ها، چک‌ها، فاکتورها، هزینه‌ها و گزارش روزانه',
+    allowedSections: ['dashboard', 'treasury', 'counterparties', 'expenses', 'reports'],
   },
   {
     name: 'سرپرست کارگاه',
@@ -100,12 +105,13 @@ export const ROLE_PRESET_TEMPLATES: RolePresetTemplate[] = [
   },
   {
     name: 'مدیر پروژه',
-    description: 'دسترسی عملیاتی کامل به پروژه‌ها، خزانه‌داری و گزارش روزانه (به‌جز مدیریت کاربران)',
+    description: 'دسترسی عملیاتی کامل به پروژه‌ها، طرف‌حساب‌ها، خزانه‌داری و گزارش روزانه (به‌جز مدیریت کاربران)',
     allowedSections: [
       'dashboard',
       'detailed',
       'expenses',
       'treasury',
+      'counterparties',
       'versions',
       'categories',
       'projects',

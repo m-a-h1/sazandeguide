@@ -5,6 +5,7 @@ import { ImageOff, Loader2, Trash2, Upload, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import type { InvoiceFormPayload } from '../context/WorkspaceContext';
 import type {
+  Counterparty,
   ExpenseImageAttachment,
   Project,
   ProjectCurrency,
@@ -23,7 +24,8 @@ import {
 
 interface InvoiceFormModalProps {
   open: boolean;
-  projects: Project[];
+  projects?: Project[];
+  counterparties?: Counterparty[];
   currency: ProjectCurrency;
   initialInvoice?: TreasuryInvoice | null;
   onClose: () => void;
@@ -34,16 +36,19 @@ const MAX_IMAGES = 8;
 
 export function InvoiceFormModal({
   open,
-  projects,
+  projects = [],
+  counterparties = [],
   currency,
   initialInvoice,
   onClose,
   onSave,
 }: InvoiceFormModalProps) {
+  const safeProjects = Array.isArray(projects) ? projects : [];
+  const safeCounterparties = Array.isArray(counterparties) ? counterparties : [];
   const { getAuthHeaders } = useAuth();
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [title, setTitle] = useState('');
-  const [supplierName, setSupplierName] = useState('');
+  const [supplierSelectionRaw, setSupplierSelectionRaw] = useState('');
   const [totalAmountRaw, setTotalAmountRaw] = useState('');
   const [issueDateJalali, setIssueDateJalali] = useState('');
   const [dueDateJalali, setDueDateJalali] = useState('');
@@ -76,7 +81,16 @@ export function InvoiceFormModal({
     if (initialInvoice) {
       setInvoiceNumber(initialInvoice.invoiceNumber);
       setTitle(initialInvoice.title);
-      setSupplierName(initialInvoice.supplierName);
+      if (initialInvoice.supplierId !== null) {
+        setSupplierSelectionRaw(String(initialInvoice.supplierId));
+      } else if (initialInvoice.supplierName) {
+        const matched = safeCounterparties.find(
+          (cp) => cp.fullName === initialInvoice.supplierName
+        );
+        setSupplierSelectionRaw(matched ? String(matched.id) : '__legacy__');
+      } else {
+        setSupplierSelectionRaw('');
+      }
       setTotalAmountRaw(String(initialInvoice.totalAmount));
       setIssueDateJalali(initialInvoice.issueDateJalali);
       setDueDateJalali(initialInvoice.dueDateJalali);
@@ -93,7 +107,7 @@ export function InvoiceFormModal({
     } else {
       setInvoiceNumber('');
       setTitle('');
-      setSupplierName('');
+      setSupplierSelectionRaw('');
       setTotalAmountRaw('');
       setIssueDateJalali(today);
       setDueDateJalali(today);
@@ -102,7 +116,7 @@ export function InvoiceFormModal({
       setDescription('');
       setImages([]);
     }
-  }, [open, initialInvoice]);
+  }, [open, initialInvoice, counterparties]);
 
   useEffect(() => {
     if (!open) return;
@@ -231,9 +245,27 @@ export function InvoiceFormModal({
       return;
     }
 
+    let supplierId: number | null = null;
+    let supplierName = '';
+    if (
+      supplierSelectionRaw === '__legacy__' &&
+      initialInvoice?.supplierName
+    ) {
+      supplierName = initialInvoice.supplierName;
+    } else if (supplierSelectionRaw) {
+      const matched = safeCounterparties.find(
+        (cp) => String(cp.id) === supplierSelectionRaw
+      );
+      if (matched) {
+        supplierId = matched.id;
+        supplierName = matched.fullName;
+      }
+    }
+
     const validation = validateInvoiceInput({
       invoiceNumber,
       title,
+      supplierId,
       supplierName,
       totalAmount: parsedAmount,
       issueDateJalali,
@@ -280,7 +312,7 @@ export function InvoiceFormModal({
                 : 'ثبت فاکتور یا قرارداد جدید'}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              پس از ثبت فاکتور، می‌توانید پرداخت‌های مرحله‌ای (نقدی، حواله یا چک) را روی آن ثبت و باقیمانده بدهی را دنبال کنید.
+              پس از ثبت فاکتور، می‌توانید پرداخت‌های مرحله‌ای (نقدی، حواله از حساب بانکی یا چک) را روی آن ثبت و باقیمانده بدهی را دنبال کنید.
             </p>
           </div>
           <button
@@ -337,23 +369,49 @@ export function InvoiceFormModal({
             </div>
           </div>
 
-          {/* Supplier & Total Amount */}
+          {/* Supplier Select & Total Amount */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label
                 htmlFor="inv-supplier"
                 className="block text-xs font-semibold text-slate-700"
               >
-                نام تأمین‌کننده / پیمانکار <span className="text-red-600">*</span>
+                انتخاب تأمین‌کننده / پیمانکار (طرف‌حساب){' '}
+                <span className="text-red-600">*</span>
               </label>
-              <input
+              <select
                 id="inv-supplier"
-                type="text"
-                value={supplierName}
-                onChange={(e) => setSupplierName(e.target.value)}
-                placeholder="مثال: شرکت بتن شرق، پیمانکاری کریمی"
-                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none"
-              />
+                value={supplierSelectionRaw}
+                onChange={(e) => setSupplierSelectionRaw(e.target.value)}
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none"
+              >
+                <option value="">
+                  {safeCounterparties.length === 0
+                    ? 'ابتدا طرف‌حساب را در بخش طرف‌حساب‌ها بسازید...'
+                    : 'طرف‌حساب را انتخاب کنید...'}
+                </option>
+                {initialInvoice &&
+                  initialInvoice.supplierId === null &&
+                  initialInvoice.supplierName &&
+                  !safeCounterparties.some(
+                    (c) => c.fullName === initialInvoice.supplierName
+                  ) && (
+                    <option value="__legacy__">
+                      {initialInvoice.supplierName} (ثبت‌شده قبلی)
+                    </option>
+                  )}
+                {safeCounterparties.map((cp) => (
+                  <option key={cp.id} value={cp.id}>
+                    {cp.fullName}
+                    {cp.categoryName ? ` (${cp.categoryName})` : ''}
+                  </option>
+                ))}
+              </select>
+              {safeCounterparties.length === 0 && (
+                <p className="mt-1 text-[11px] text-amber-800">
+                  برای انتخاب تأمین‌کننده یا پیمانکار، ابتدا در بخش «طرف‌حساب‌ها و همکاران» آن را ثبت کنید.
+                </p>
+              )}
             </div>
 
             <div>
@@ -437,7 +495,7 @@ export function InvoiceFormModal({
                 className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none"
               >
                 <option value="">عمومی (مربوط به کل سازنده)</option>
-                {projects.map((p) => (
+                {safeProjects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                   </option>

@@ -175,6 +175,7 @@ export interface AiCostAnalysis {
 export type AppSection =
   | 'dashboard'
   | 'treasury'
+  | 'counterparties'
   | 'detailed'
   | 'expenses'
   | 'versions'
@@ -183,6 +184,42 @@ export type AppSection =
   | 'reports'
   | 'admin_reports'
   | 'team';
+
+export interface CounterpartyCategory {
+  id: number;
+  userId: number;
+  name: string;
+  description: string;
+  counterpartyCount?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface Counterparty {
+  id: number;
+  userId: number;
+  fullName: string;
+  description: string;
+  categoryId: number | null;
+  categoryName: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface BankAccount {
+  id: number;
+  userId: number;
+  title: string;
+  bankName: string;
+  branch: string;
+  accountNumber: string;
+  cardNumber: string;
+  sheba: string;
+  balance: number;
+  description: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
 
 export type CheckDirection = 'issued' | 'received';
 
@@ -201,10 +238,13 @@ export interface TreasuryCheck {
   sayadId: string;
   bankName: string;
   branch: string;
+  bankAccountId: number | null;
+  bankAccountName: string;
   amount: number;
   issueDateJalali: string;
   dueDateJalali: string;
   settlementDateJalali: string;
+  partyId: number | null;
   partyName: string;
   projectId: number | null;
   projectName: string;
@@ -224,6 +264,8 @@ export interface InvoicePayment {
   amount: number;
   method: PaymentMethod;
   checkId: number | null;
+  bankAccountId: number | null;
+  bankAccountName: string;
   referenceNumber: string;
   note: string;
   deductedFromCash: boolean;
@@ -237,6 +279,7 @@ export interface TreasuryInvoice {
   userId: number;
   invoiceNumber: string;
   title: string;
+  supplierId: number | null;
   supplierName: string;
   totalAmount: number;
   issueDateJalali: string;
@@ -274,6 +317,7 @@ export interface UpcomingObligation {
   direction: 'outflow' | 'inflow';
   title: string;
   subtitle: string;
+  partyId?: number | null;
   partyName: string;
   projectId: number | null;
   projectName: string;
@@ -289,6 +333,7 @@ export interface UpcomingObligation {
 export interface MoneyTrailEntry {
   uid: string;
   dateJalali: string;
+  partyId?: number | null;
   partyName: string;
   projectId: number | null;
   projectName: string;
@@ -297,6 +342,8 @@ export interface MoneyTrailEntry {
   amount: number;
   method: PaymentMethod | 'check';
   methodLabel: string;
+  bankAccountId?: number | null;
+  bankAccountName?: string;
   invoiceId?: number;
   invoiceTitle?: string;
   checkId?: number;
@@ -308,6 +355,7 @@ export interface MoneyTrailEntry {
 }
 
 export interface SupplierLedgerSummary {
+  partyId?: number | null;
   partyName: string;
   invoiceCount: number;
   totalInvoiced: number;

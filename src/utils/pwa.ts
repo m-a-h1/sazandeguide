@@ -38,3 +38,38 @@ export function resolveInstallMode(params: {
 export function shouldSwBypassPath(pathname: string): boolean {
   return pathname.startsWith('/api/');
 }
+
+export function shouldSwBypassRequest(pathname: string, search: string = ''): boolean {
+  if (shouldSwBypassPath(pathname)) return true;
+  if (search) {
+    const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+    if (params.has('ping')) return true;
+  }
+  return false;
+}
+
+export function isDevPreviewHostname(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase();
+  return (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '0.0.0.0' ||
+    host.startsWith('ais-dev-') ||
+    host.startsWith('ais-pre-')
+  );
+}
+
+export function shouldSwCacheNextStatic(pathname: string, hostname: string): boolean {
+  if (!pathname.startsWith('/_next/static/')) return false;
+  return !isDevPreviewHostname(hostname);
+}
+
+export function resolveEffectiveOnlineState(params: {
+  navigatorOnline: boolean;
+  probeSucceeded: boolean | null;
+}): boolean {
+  if (params.probeSucceeded === true) return true;
+  if (params.probeSucceeded === false) return false;
+  return params.navigatorOnline;
+}
+

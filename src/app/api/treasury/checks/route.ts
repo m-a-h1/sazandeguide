@@ -20,6 +20,7 @@ export async function GET(request: NextRequest) {
     const data = await getTreasuryDataForUser(auth.dbUserId);
     return NextResponse.json({
       cashBalance: data.cashBalance,
+      bankAccounts: data.bankAccounts,
       checks: data.checks,
     });
   } catch (error) {

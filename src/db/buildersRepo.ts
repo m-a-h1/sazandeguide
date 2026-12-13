@@ -1,8 +1,11 @@
 import { connectToDatabase, DatabaseConfigError } from '../lib/mongodb';
 import { hashPassword, verifyPassword } from '../lib/password';
+import { BankAccountModel } from '../models/BankAccount';
 import { BuilderModel, type BuilderDoc } from '../models/Builder';
 import { CategoryModel } from '../models/Category';
 import { getNextSequence } from '../models/Counter';
+import { CounterpartyModel } from '../models/Counterparty';
+import { CounterpartyCategoryModel } from '../models/CounterpartyCategory';
 import { ExpenseModel } from '../models/Expense';
 import { ExpenseTagModel } from '../models/ExpenseTag';
 import { PricingVersionModel } from '../models/PricingVersion';
@@ -154,6 +157,9 @@ export async function deleteBuilderAccount(
     TeamUserModel.deleteMany({ builderId }),
     DailyReportModel.deleteMany({ builderId }),
     DailyReportAudioModel.deleteMany({ builderId }),
+    BankAccountModel.deleteMany({ userId: builderId }),
+    CounterpartyModel.deleteMany({ userId: builderId }),
+    CounterpartyCategoryModel.deleteMany({ userId: builderId }),
     TreasuryCheckModel.deleteMany({ userId: builderId }),
     TreasuryInvoiceModel.deleteMany({ userId: builderId }),
   ];

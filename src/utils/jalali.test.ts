@@ -6,6 +6,7 @@ import {
   diffJalaliDays,
   formatJalaliDisplay,
   getJalaliMonthGrid,
+  getTodayJalali,
   gregorianToJalali,
   isJalaliInRange,
   isJalaliLeapYear,
@@ -106,4 +107,10 @@ test('resolveReportDateWindow supports today, 7d, paginated 30d windows, and spe
   });
   assert.equal(specific.startDateJalali, '1405/08/05');
   assert.equal(specific.endDateJalali, '1405/08/05');
+});
+
+test('getTodayJalali resolves date consistently in Asia/Tehran timezone across UTC midnight', () => {
+  // 2026-10-19T22:00:00Z is 2026-10-20 01:30 in Asia/Tehran (+03:30) => 1405/07/28
+  const utcLateNight = new Date('2026-10-19T22:00:00.000Z');
+  assert.equal(getTodayJalali(utcLateNight), '1405/07/28');
 });

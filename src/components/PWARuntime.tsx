@@ -15,6 +15,7 @@ export function PWARuntime() {
 
     navigator.serviceWorker
       .register('/sw.js', { scope: '/' })
+      .then((registration) => registration.update().catch(() => {}))
       .catch(() => {
         // Ignore registration errors in unsupported embedded contexts
       });

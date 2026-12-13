@@ -4,11 +4,13 @@ import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import type { InvoicePaymentPayload } from '../context/WorkspaceContext';
 import type {
+  BankAccount,
   PaymentMethod,
   ProjectCurrency,
   TreasuryCheck,
   TreasuryInvoice,
 } from '../types/app';
+import { formatBankAccountLabel } from '../utils/counterparties';
 import {
   formatJalaliDisplay,
   getTodayJalali,
@@ -26,7 +28,8 @@ import {
 interface InvoicePaymentModalProps {
   open: boolean;
   invoice: TreasuryInvoice | null;
-  checks: TreasuryCheck[];
+  checks?: TreasuryCheck[];
+  bankAccounts?: BankAccount[];
   currentBalance: number;
   currency: ProjectCurrency;
   onClose: () => void;
@@ -39,16 +42,21 @@ interface InvoicePaymentModalProps {
 export function InvoicePaymentModal({
   open,
   invoice,
-  checks,
+  checks = [],
+  bankAccounts = [],
   currentBalance,
   currency,
   onClose,
   onSave,
 }: InvoicePaymentModalProps) {
+  const safeChecks = Array.isArray(checks) ? checks : [];
+  const safeBankAccounts = Array.isArray(bankAccounts) ? bankAccounts : [];
+
   const [dateJalali, setDateJalali] = useState('');
   const [amountRaw, setAmountRaw] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('bank_transfer');
   const [checkIdRaw, setCheckIdRaw] = useState('');
+  const [bankAccountIdRaw, setBankAccountIdRaw] = useState('');
   const [referenceNumber, setReferenceNumber] = useState('');
   const [note, setNote] = useState('');
   const [deductedFromCash, setDeductedFromCash] = useState(true);
@@ -56,14 +64,14 @@ export function InvoicePaymentModal({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const checksById = new Map(checks.map((c) => [c.id, c]));
+  const checksById = new Map(safeChecks.map((c) => [c.id, c]));
   const summary = invoice ? computeInvoiceSummary(invoice, checksById) : null;
 
   useEffect(() => {
     if (!open || !invoice) return;
     const invSummary = computeInvoiceSummary(
       invoice,
-      new Map(checks.map((c) => [c.id, c]))
+      new Map(safeChecks.map((c) => [c.id, c]))
     );
     setDateJalali(getTodayJalali());
     setAmountRaw(
@@ -73,11 +81,12 @@ export function InvoicePaymentModal({
     );
     setMethod('bank_transfer');
     setCheckIdRaw('');
+    setBankAccountIdRaw(safeBankAccounts[0] ? String(safeBankAccounts[0].id) : '');
     setReferenceNumber('');
     setNote('');
     setDeductedFromCash(true);
     setError(null);
-  }, [open, invoice, checks]);
+  }, [open, invoice, checks, bankAccounts]);
 
   if (!open || !invoice || !summary) return null;
 
@@ -85,8 +94,11 @@ export function InvoicePaymentModal({
     ? parseStrictNumericInput(amountRaw)
     : null;
 
+  const selectedBankAccount =
+    safeBankAccounts.find((a) => String(a.id) === bankAccountIdRaw) ?? null;
+
   // Prefer non-canceled/non-bounced checks at top for selection
-  const selectableChecks = [...checks].sort((a, b) => {
+  const selectableChecks = [...safeChecks].sort((a, b) => {
     const aInvalid = a.status === 'bounced' || a.status === 'canceled' ? 1 : 0;
     const bInvalid = b.status === 'bounced' || b.status === 'canceled' ? 1 : 0;
     if (aInvalid !== bInvalid) return aInvalid - bInvalid;
@@ -114,11 +126,29 @@ export function InvoicePaymentModal({
       return;
     }
 
+    if (
+      method !== 'check' &&
+      deductedFromCash &&
+      safeBankAccounts.length > 0 &&
+      !selectedBankAccount
+    ) {
+      setError('لطفاً حساب بانکی پرداخت‌کننده را انتخاب کنید.');
+      return;
+    }
+
     const validation = validateInvoicePaymentInput({
       dateJalali,
       amount: parsedAmount,
       method,
       checkId: method === 'check' && checkIdRaw ? Number(checkIdRaw) : null,
+      bankAccountId:
+        method !== 'check' && selectedBankAccount
+          ? selectedBankAccount.id
+          : null,
+      bankAccountName:
+        method !== 'check' && selectedBankAccount
+          ? formatBankAccountLabel(selectedBankAccount)
+          : '',
       referenceNumber,
       note,
       deductedFromCash: method === 'check' ? false : deductedFromCash,
@@ -139,6 +169,10 @@ export function InvoicePaymentModal({
       setError('ثبت پرداخت مرحله‌ای انجام نشد.');
     }
   };
+
+  const accountBalanceBefore = selectedBankAccount
+    ? selectedBankAccount.balance
+    : currentBalance;
 
   return (
     <div
@@ -256,8 +290,34 @@ export function InvoicePaymentModal({
                 </p>
               )}
               <p className="text-[11px] text-sky-900">
-                پرداخت از طریق چک به‌صورت مستقیم از موجودی نقدی کم نمی‌کند؛ موجودی نقدی فقط زمان «پاس شدن» چک به‌روزرسانی می‌شود تا محاسبه دوگانه رخ ندهد.
+                پرداخت از طریق چک به‌صورت مستقیم از موجودی حساب کم نمی‌کند؛ موجودی حساب مرتبط فقط زمان «پاس شدن» چک به‌روزرسانی می‌شود تا محاسبه دوگانه رخ ندهد.
               </p>
+            </div>
+          )}
+
+          {method !== 'check' && safeBankAccounts.length > 0 && (
+            <div>
+              <label
+                htmlFor="pay-bank-account"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                حساب بانکی پرداخت‌کننده{' '}
+                {deductedFromCash && <span className="text-red-600">*</span>}
+              </label>
+              <select
+                id="pay-bank-account"
+                value={bankAccountIdRaw}
+                onChange={(e) => setBankAccountIdRaw(e.target.value)}
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-700 focus:outline-none"
+              >
+                <option value="">انتخاب حساب بانکی...</option>
+                {safeBankAccounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {formatBankAccountLabel(acc)} —{' '}
+                    {formatCurrencyValue(acc.balance, currency)}
+                  </option>
+                ))}
+              </select>
             </div>
           )}
 
@@ -367,13 +427,17 @@ export function InvoicePaymentModal({
               />
               <div>
                 <div className="font-semibold">
-                  کسر خودکار این مبلغ از موجودی نقدی خزانه
+                  {selectedBankAccount
+                    ? `کسر خودکار این مبلغ از حساب «${selectedBankAccount.title}»`
+                    : 'کسر خودکار این مبلغ از موجودی نقدی خزانه'}
                 </div>
                 <div className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                  موجودی فعلی: {formatCurrencyValue(currentBalance, currency)}
+                  {selectedBankAccount
+                    ? `موجودی فعلی این حساب: ${formatCurrencyValue(accountBalanceBefore, currency)}`
+                    : `موجودی فعلی: ${formatCurrencyValue(currentBalance, currency)}`}
                   {deductedFromCash && parsedAmount !== null && parsedAmount > 0
                     ? ` ← پس از ثبت: ${formatCurrencyValue(
-                        currentBalance - parsedAmount,
+                        accountBalanceBefore - parsedAmount,
                         currency
                       )}`
                     : ''}

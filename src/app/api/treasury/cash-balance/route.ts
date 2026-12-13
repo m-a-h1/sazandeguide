@@ -39,11 +39,28 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    const cashBalance = await updateBuilderCashBalance(auth.dbUserId, {
+    let bankAccountId: number | null = null;
+    if (
+      body.bankAccountId !== undefined &&
+      body.bankAccountId !== null &&
+      body.bankAccountId !== ''
+    ) {
+      const parsedId = Number(body.bankAccountId);
+      if (!Number.isInteger(parsedId) || parsedId <= 0) {
+        return NextResponse.json(
+          { error: 'شناسهٔ حساب بانکی انتخاب‌شده معتبر نیست.' },
+          { status: 400 }
+        );
+      }
+      bankAccountId = parsedId;
+    }
+
+    const result = await updateBuilderCashBalance(auth.dbUserId, {
       mode,
       amount,
+      bankAccountId,
     });
-    return NextResponse.json({ cashBalance });
+    return NextResponse.json(result);
   } catch (error) {
     if (error instanceof TreasuryNotFoundError) {
       return NextResponse.json({ error: error.message }, { status: 404 });

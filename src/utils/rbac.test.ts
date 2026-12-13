@@ -71,6 +71,7 @@ test('hasAnySectionAccess and getDefaultLandingSection handle partial and empty 
   );
   assert.equal(getDefaultLandingSection([]), null);
   assert.equal(ASSIGNABLE_SECTION_IDS.includes('team'), false);
+  assert.equal(ASSIGNABLE_SECTION_IDS.includes('counterparties'), true);
 });
 
 test('validateRoleInput and validateTeamUserInput enforce required fields, password policy, and section selection', () => {

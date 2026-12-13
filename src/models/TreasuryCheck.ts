@@ -9,10 +9,13 @@ export interface TreasuryCheckDoc {
   sayadId: string;
   bankName: string;
   branch: string;
+  bankAccountId: number | null;
+  bankAccountName: string;
   amount: number;
   issueDateJalali: string;
   dueDateJalali: string;
   settlementDateJalali: string;
+  partyId: number | null;
   partyName: string;
   projectId: number | null;
   projectName: string;
@@ -37,10 +40,13 @@ const TreasuryCheckSchema = new Schema<TreasuryCheckDoc>(
     sayadId: { type: String, default: '', trim: true },
     bankName: { type: String, required: true, trim: true },
     branch: { type: String, default: '', trim: true },
+    bankAccountId: { type: Number, default: null, index: true },
+    bankAccountName: { type: String, default: '', trim: true },
     amount: { type: Number, required: true },
     issueDateJalali: { type: String, required: true },
     dueDateJalali: { type: String, required: true, index: true },
     settlementDateJalali: { type: String, default: '' },
+    partyId: { type: Number, default: null, index: true },
     partyName: { type: String, required: true, trim: true },
     projectId: { type: Number, default: null, index: true },
     projectName: { type: String, default: '' },

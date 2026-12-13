@@ -179,12 +179,27 @@ export function gregorianToJalali(gy: number, gm: number, gd: number): string {
   return `${String(jy).padStart(4, '0')}/${String(jm).padStart(2, '0')}/${String(jd).padStart(2, '0')}`;
 }
 
-export function getTodayJalali(): string {
-  const now = new Date();
+export function getTodayJalali(referenceDate: Date = new Date()): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US-u-ca-gregory', {
+      timeZone: 'Asia/Tehran',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(referenceDate);
+    const gy = Number(parts.find((p) => p.type === 'year')?.value);
+    const gm = Number(parts.find((p) => p.type === 'month')?.value);
+    const gd = Number(parts.find((p) => p.type === 'day')?.value);
+    if (Number.isFinite(gy) && Number.isFinite(gm) && Number.isFinite(gd)) {
+      return gregorianToJalali(gy, gm, gd);
+    }
+  } catch {
+    // Fallback below if Intl timeZone is unavailable
+  }
   return gregorianToJalali(
-    now.getFullYear(),
-    now.getMonth() + 1,
-    now.getDate()
+    referenceDate.getFullYear(),
+    referenceDate.getMonth() + 1,
+    referenceDate.getDate()
   );
 }
 

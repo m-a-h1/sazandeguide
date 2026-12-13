@@ -9,6 +9,7 @@ import { PricingVersionModel, type PricingVersionDoc } from "../models/PricingVe
 import { ProjectModel, type ProjectDoc } from "../models/Project";
 import { TreasuryCheckModel } from "../models/TreasuryCheck";
 import { TreasuryInvoiceModel } from "../models/TreasuryInvoice";
+import { getCounterpartiesDataForUser } from "./counterpartiesRepo";
 import { getTreasuryDataForUser } from "./treasuryRepo";
 import type {
   ExpenseEntryMode,
@@ -263,7 +264,10 @@ export async function getOrSeedUserWorkspace(userId: number) {
 
     const projectIds = userProjects.map((p) => p.id);
     if (projectIds.length === 0) {
-      const treasury = await getTreasuryDataForUser(userId);
+      const [treasury, counterpartiesData] = await Promise.all([
+        getTreasuryDataForUser(userId),
+        getCounterpartiesDataForUser(userId),
+      ]);
       return {
         projects: [],
         categories: [],
@@ -271,12 +275,15 @@ export async function getOrSeedUserWorkspace(userId: number) {
         versions: [],
         tags: [],
         cashBalance: treasury.cashBalance,
+        bankAccounts: treasury.bankAccounts,
         checks: treasury.checks,
         invoices: treasury.invoices,
+        counterpartyCategories: counterpartiesData.categories,
+        counterparties: counterpartiesData.counterparties,
       };
     }
 
-    const [allCategories, allExpenses, allVersions, allTags, treasury] =
+    const [allCategories, allExpenses, allVersions, allTags, treasury, counterpartiesData] =
       await Promise.all([
         CategoryModel.find({ projectId: { $in: projectIds } })
           .sort({ sortOrder: 1, id: 1 })
@@ -291,6 +298,7 @@ export async function getOrSeedUserWorkspace(userId: number) {
           .sort({ id: 1 })
           .lean(),
         getTreasuryDataForUser(userId),
+        getCounterpartiesDataForUser(userId),
       ]);
 
     return {
@@ -300,8 +308,11 @@ export async function getOrSeedUserWorkspace(userId: number) {
       versions: allVersions.map(serializeVersion),
       tags: allTags.map(serializeTag),
       cashBalance: treasury.cashBalance,
+      bankAccounts: treasury.bankAccounts,
       checks: treasury.checks,
       invoices: treasury.invoices,
+      counterpartyCategories: counterpartiesData.categories,
+      counterparties: counterpartiesData.counterparties,
     };
   } catch (error) {
     throw sanitizeDbError("getOrSeedUserWorkspace", error);

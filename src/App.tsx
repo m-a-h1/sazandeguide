@@ -5,6 +5,7 @@ import {
   Building2,
   ClipboardCheck,
   ClipboardList,
+  Contact,
   FolderKanban,
   GitCompare,
   HardDrive,
@@ -29,6 +30,7 @@ import { DashboardView } from './components/DashboardView';
 import { DetailedExpensesView } from './components/DetailedExpensesView';
 import { ExpensesRatesView } from './components/ExpensesRatesView';
 import { TreasuryView } from './components/TreasuryView';
+import { CounterpartiesView } from './components/CounterpartiesView';
 import { VersionsView } from './components/VersionsView';
 import { CategoriesView } from './components/CategoriesView';
 import { ProjectsView } from './components/ProjectsView';
@@ -51,6 +53,7 @@ const NAV_ITEMS: Array<{
   { id: 'detailed', label: 'ثبت و گزارش جزئیات', icon: ClipboardList },
   { id: 'expenses', label: 'هزینه‌ها و نرخ‌ها', icon: ReceiptText },
   { id: 'treasury', label: 'خزانه‌داری و جریان نقد', icon: Landmark },
+  { id: 'counterparties', label: 'طرف‌حساب‌ها و همکاران', icon: Contact },
   { id: 'versions', label: 'نسخه‌های قیمت‌گذاری', icon: GitCompare },
   { id: 'categories', label: 'دسته‌بندی هزینه‌ها', icon: FolderKanban },
   { id: 'projects', label: 'مدیریت پروژه‌ها', icon: Building2 },
@@ -104,6 +107,7 @@ function MainWorkspaceShell() {
   const [newVersionModalOpen, setNewVersionModalOpen] = useState(false);
   const [treasuryCheckNonce, setTreasuryCheckNonce] = useState(0);
   const [treasuryInvoiceNonce, setTreasuryInvoiceNonce] = useState(0);
+  const [counterpartyModalNonce, setCounterpartyModalNonce] = useState(0);
   const [teamUserModalNonce, setTeamUserModalNonce] = useState(0);
 
   const visibleNavItems = NAV_ITEMS.filter((item) =>
@@ -305,15 +309,17 @@ function MainWorkspaceShell() {
             <div className="min-w-0 truncate text-sm font-bold text-slate-900">
               {section === 'treasury'
                 ? 'خزانه‌داری و جریان نقد (کل سازنده)'
-                : section === 'team'
-                  ? 'مدیریت کاربران و نقش‌های مجموعه'
-                  : section === 'reports'
-                    ? 'گزارش کار روزانه'
-                    : section === 'admin_reports'
-                      ? 'بررسی گزارش‌های کاربران'
-                      : activeProject
-                        ? activeProject.name
-                        : 'سامانه برآورد ساخت'}
+                : section === 'counterparties'
+                  ? 'طرف‌حساب‌ها و همکاران'
+                  : section === 'team'
+                    ? 'مدیریت کاربران و نقش‌های مجموعه'
+                    : section === 'reports'
+                      ? 'گزارش کار روزانه'
+                      : section === 'admin_reports'
+                        ? 'بررسی گزارش‌های کاربران'
+                        : activeProject
+                          ? activeProject.name
+                          : 'سامانه برآورد ساخت'}
             </div>
           </div>
 
@@ -327,6 +333,16 @@ function MainWorkspaceShell() {
               >
                 <Plus className="h-4 w-4" />
                 ایجاد کاربر جدید
+              </button>
+            ) : section === 'counterparties' &&
+              allowedSections.includes('counterparties') ? (
+              <button
+                type="button"
+                onClick={() => setCounterpartyModalNonce((n) => n + 1)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-4 w-4" />
+                ثبت طرف‌حساب جدید
               </button>
             ) : section === 'treasury' && allowedSections.includes('treasury') ? (
               <>
@@ -481,6 +497,13 @@ function MainWorkspaceShell() {
                   externalInvoiceModalNonce={treasuryInvoiceNonce}
                 />
               )}
+
+              {section === 'counterparties' &&
+                allowedSections.includes('counterparties') && (
+                  <CounterpartiesView
+                    externalCreateNonce={counterpartyModalNonce}
+                  />
+                )}
 
               {section === 'versions' && allowedSections.includes('versions') && (
                 <VersionsView

@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
+  Building2,
   CalendarClock,
   ChevronDown,
   ChevronUp,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import type {
+  BankAccount,
   CheckDirection,
   CheckStatus,
   ExpenseImageAttachment,
@@ -51,6 +53,7 @@ import {
   getTimeframeLabel,
   INVOICE_STATUS_OPTIONS,
 } from '../utils/treasury';
+import { BankAccountFormModal } from './BankAccountFormModal';
 import { CheckFormModal } from './CheckFormModal';
 import { CheckStatusModal } from './CheckStatusModal';
 import { ImageLightboxModal } from './ImageLightboxModal';
@@ -58,7 +61,12 @@ import { InvoiceFormModal } from './InvoiceFormModal';
 import { InvoicePaymentModal } from './InvoicePaymentModal';
 import { TreasuryCashBalanceModal } from './TreasuryCashBalanceModal';
 
-export type TreasuryTab = 'timeline' | 'checks' | 'invoices' | 'trail';
+export type TreasuryTab =
+  | 'timeline'
+  | 'accounts'
+  | 'checks'
+  | 'invoices'
+  | 'trail';
 
 interface TreasuryViewProps {
   externalCheckModalNonce?: number;
@@ -110,10 +118,15 @@ export function TreasuryView({
     projects,
     projectCategories,
     cashBalance,
+    bankAccounts,
+    counterparties,
     checks,
     invoices,
     builderCurrency,
     updateCashBalance,
+    createBankAccount,
+    updateBankAccount,
+    deleteBankAccount,
     createCheck,
     updateCheck,
     deleteCheck,
@@ -128,6 +141,11 @@ export function TreasuryView({
 
   // Modals
   const [cashModalOpen, setCashModalOpen] = useState(false);
+  const [adjustingAccountId, setAdjustingAccountId] = useState<number | null>(
+    null
+  );
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [editingAccount, setEditingAccount] = useState<BankAccount | null>(null);
   const [checkModalOpen, setCheckModalOpen] = useState(false);
   const [editingCheck, setEditingCheck] = useState<TreasuryCheck | null>(null);
   const [statusCheck, setStatusCheck] = useState<TreasuryCheck | null>(null);
@@ -151,6 +169,7 @@ export function TreasuryView({
 
   // Inline deletion confirm (avoids window.confirm)
   const [pendingDelete, setPendingDelete] = useState<
+    | { kind: 'account'; id: number; label: string }
     | { kind: 'check'; id: number; label: string }
     | { kind: 'invoice'; id: number; label: string }
     | { kind: 'payment'; invoiceId: number; paymentId: number; label: string }
@@ -322,6 +341,7 @@ export function TreasuryView({
             c.sayadId,
             c.partyName,
             c.bankName,
+            c.bankAccountName,
             c.categoryName,
             c.projectName,
             c.description,
@@ -432,6 +452,7 @@ export function TreasuryView({
           entry.invoiceTitle ?? '',
           entry.checkNumber ?? '',
           entry.sayadId ?? '',
+          entry.bankAccountName ?? '',
           entry.referenceNumber,
           entry.note,
           entry.projectName,
@@ -459,7 +480,9 @@ export function TreasuryView({
   const executePendingDelete = async () => {
     if (!pendingDelete) return;
     setDeletingBusy(true);
-    if (pendingDelete.kind === 'check') {
+    if (pendingDelete.kind === 'account') {
+      await deleteBankAccount(pendingDelete.id);
+    } else if (pendingDelete.kind === 'check') {
       await deleteCheck(pendingDelete.id);
     } else if (pendingDelete.kind === 'invoice') {
       await deleteInvoice(pendingDelete.id);
@@ -494,7 +517,22 @@ export function TreasuryView({
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => setCashModalOpen(true)}
+            onClick={() => {
+              setEditingAccount(null);
+              setAccountModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+          >
+            <Building2 className="h-4 w-4 text-slate-600" />
+            حساب بانکی جدید
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setAdjustingAccountId(null);
+              setCashModalOpen(true);
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
           >
             <Wallet className="h-4 w-4 text-slate-600" />
@@ -562,7 +600,7 @@ export function TreasuryView({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>موجودی نقدی در دسترس</span>
+            <span>موجودی کل خزانه (جمع حساب‌ها)</span>
             <Wallet className="h-4 w-4 text-slate-400" />
           </div>
           <div
@@ -572,15 +610,34 @@ export function TreasuryView({
           >
             {formatCurrencyValue(cashBalance, builderCurrency)}
           </div>
-          <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
-            <span>صندوق و حساب کل سازنده</span>
-            <button
-              type="button"
-              onClick={() => setCashModalOpen(true)}
-              className="font-semibold text-sky-800 hover:underline whitespace-nowrap"
-            >
-              تعدیل موجودی
-            </button>
+          <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+            <span className="tabular-nums">
+              {bankAccounts.length > 0
+                ? `مجموع ${formatNumberFa(bankAccounts.length)} حساب بانکی`
+                : 'بدون حساب بانکی ثبت‌شده'}
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setTab('accounts')}
+                className="font-semibold text-slate-700 hover:underline whitespace-nowrap"
+              >
+                حساب‌ها
+              </button>
+              <span aria-hidden="true" className="text-slate-300">
+                ·
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setAdjustingAccountId(null);
+                  setCashModalOpen(true);
+                }}
+                className="font-semibold text-sky-800 hover:underline whitespace-nowrap"
+              >
+                تعدیل موجودی
+              </button>
+            </div>
           </div>
         </div>
 
@@ -660,6 +717,12 @@ export function TreasuryView({
               label: 'جریان نقد و سررسیدها',
               icon: CalendarClock,
               count: timelineData.obligations.length,
+            },
+            {
+              id: 'accounts',
+              label: 'حساب‌های بانکی',
+              icon: Building2,
+              count: bankAccounts.length,
             },
             {
               id: 'checks',
@@ -1000,7 +1063,151 @@ export function TreasuryView({
         </div>
       )}
 
-      {/* TAB 2: CHECKS MANAGEMENT */}
+      {/* TAB 2: BANK ACCOUNTS */}
+      {tab === 'accounts' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+            <div className="space-y-0.5">
+              <div className="text-xs font-bold text-slate-900">
+                حساب‌های بانکی و منابع نقدی خزانه
+              </div>
+              <div className="text-[11px] text-slate-600 tabular-nums">
+                مجموع موجودی {formatNumberFa(bankAccounts.length)} حساب بانکی:{' '}
+                <span className="font-extrabold text-slate-900">
+                  {formatCurrencyValue(cashBalance, builderCurrency)}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingAccount(null);
+                setAccountModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              تعریف حساب بانکی جدید
+            </button>
+          </div>
+
+          {bankAccounts.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 bg-white px-6 py-10 text-center space-y-3">
+              <p className="text-sm text-slate-600">
+                هنوز هیچ حساب بانکی یا صندوقی ثبت نشده است. با تعریف حساب‌های بانکی، می‌توانید پرداخت فاکتورها و پاس شدن چک‌ها را به تفکیک هر حساب مدیریت کنید.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingAccount(null);
+                  setAccountModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                <Plus className="h-4 w-4" />
+                ثبت اولین حساب بانکی
+              </button>
+            </div>
+          ) : (
+            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[760px] text-right text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                    <tr>
+                      <th className="px-4 py-2.5">عنوان حساب</th>
+                      <th className="px-4 py-2.5">بانک و شعبه</th>
+                      <th className="px-4 py-2.5">شماره حساب / کارت / شبا</th>
+                      <th className="px-4 py-2.5">توضیحات</th>
+                      <th className="px-4 py-2.5">موجودی فعلی</th>
+                      <th className="px-4 py-2.5 text-left">عملیات</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {bankAccounts.map((acc) => {
+                      const details = [
+                        acc.accountNumber ? `حساب: ${acc.accountNumber}` : '',
+                        acc.cardNumber ? `کارت: ${acc.cardNumber}` : '',
+                        acc.sheba ? `شبا: ${acc.sheba}` : '',
+                      ].filter(Boolean);
+
+                      return (
+                        <tr key={acc.id} className="hover:bg-slate-50/70">
+                          <td className="px-4 py-3 font-bold text-slate-900">
+                            {acc.title}
+                          </td>
+                          <td className="px-4 py-3 text-slate-700">
+                            <span>{acc.bankName}</span>
+                            {acc.branch && (
+                              <span className="text-[11px] text-slate-500">
+                                {' '}
+                                · {acc.branch}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-[11px] text-slate-600 tabular-nums">
+                            {details.length > 0 ? details.join(' · ') : '—'}
+                          </td>
+                          <td className="px-4 py-3 text-slate-600 max-w-xs truncate">
+                            {acc.description || '—'}
+                          </td>
+                          <td
+                            className={`px-4 py-3 font-extrabold tabular-nums whitespace-nowrap ${
+                              acc.balance >= 0 ? 'text-slate-900' : 'text-rose-800'
+                            }`}
+                          >
+                            {formatCurrencyValue(acc.balance, builderCurrency)}
+                          </td>
+                          <td className="px-4 py-3 text-left">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAdjustingAccountId(acc.id);
+                                  setCashModalOpen(true);
+                                }}
+                                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+                              >
+                                تعدیل موجودی
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingAccount(acc);
+                                  setAccountModalOpen(true);
+                                }}
+                                aria-label={`ویرایش حساب ${acc.title}`}
+                                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPendingDelete({
+                                    kind: 'account',
+                                    id: acc.id,
+                                    label: `حساب بانکی «${acc.title}»`,
+                                  })
+                                }
+                                aria-label={`حذف حساب ${acc.title}`}
+                                className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-700"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: CHECKS MANAGEMENT */}
       {tab === 'checks' && (
         <div className="space-y-4">
           {/* Filters */}
@@ -1209,7 +1416,7 @@ export function TreasuryView({
                               {getCheckDirectionLabel(chk.direction)}
                             </div>
                             <div className="mt-0.5 text-[11px] text-slate-600">
-                              {chk.bankName}
+                              {chk.bankAccountName || chk.bankName}
                               {chk.branch ? ` (${chk.branch})` : ''}
                             </div>
                           </td>
@@ -1708,6 +1915,11 @@ export function TreasuryView({
                                         <span className="font-semibold text-slate-800">
                                           {getPaymentMethodLabel(pay.method)}
                                         </span>
+                                        {pay.bankAccountName && (
+                                          <span className="mr-1.5 text-[11px] text-slate-600">
+                                            · {pay.bankAccountName}
+                                          </span>
+                                        )}
                                         {pay.deductedFromCash && (
                                           <span className="mr-1.5 text-[11px] text-slate-500">
                                             (کسر از نقدی)
@@ -2053,7 +2265,12 @@ export function TreasuryView({
                             )}
                           </td>
                           <td className="px-3.5 py-2.5 font-medium text-slate-800">
-                            {entry.methodLabel}
+                            <div>{entry.methodLabel}</div>
+                            {entry.bankAccountName && (
+                              <div className="mt-0.5 text-[11px] text-slate-500">
+                                {entry.bankAccountName}
+                              </div>
+                            )}
                           </td>
                           <td className="px-3.5 py-2.5 tabular-nums text-slate-600">
                             {entry.referenceNumber || '—'}
@@ -2083,17 +2300,41 @@ export function TreasuryView({
       )}
 
       {/* Modals */}
+      <BankAccountFormModal
+        open={accountModalOpen}
+        currency={builderCurrency}
+        initialAccount={editingAccount}
+        onClose={() => {
+          setAccountModalOpen(false);
+          setEditingAccount(null);
+        }}
+        onSave={async (payload) => {
+          if (editingAccount) {
+            return updateBankAccount(editingAccount.id, payload);
+          }
+          const created = await createBankAccount(payload);
+          return Boolean(created);
+        }}
+      />
+
       <TreasuryCashBalanceModal
         open={cashModalOpen}
         currentBalance={cashBalance}
+        bankAccounts={bankAccounts}
+        initialAccountId={adjustingAccountId}
         currency={builderCurrency}
-        onClose={() => setCashModalOpen(false)}
+        onClose={() => {
+          setCashModalOpen(false);
+          setAdjustingAccountId(null);
+        }}
         onSave={updateCashBalance}
       />
 
       <CheckFormModal
         open={checkModalOpen}
         projects={projects}
+        counterparties={counterparties}
+        bankAccounts={bankAccounts}
         categorySuggestions={categorySuggestions}
         currency={builderCurrency}
         initialCheck={editingCheck}
@@ -2114,6 +2355,7 @@ export function TreasuryView({
         open={Boolean(statusCheck)}
         check={statusCheck}
         currentBalance={cashBalance}
+        bankAccounts={bankAccounts}
         currency={builderCurrency}
         onClose={() => setStatusCheck(null)}
         onSave={updateCheck}
@@ -2122,6 +2364,7 @@ export function TreasuryView({
       <InvoiceFormModal
         open={invoiceModalOpen}
         projects={projects}
+        counterparties={counterparties}
         currency={builderCurrency}
         initialInvoice={editingInvoice}
         onClose={() => {
@@ -2141,6 +2384,7 @@ export function TreasuryView({
         open={Boolean(payingInvoice)}
         invoice={payingInvoice}
         checks={checks}
+        bankAccounts={bankAccounts}
         currentBalance={cashBalance}
         currency={builderCurrency}
         onClose={() => setPayingInvoice(null)}

@@ -3,7 +3,13 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import type { CheckFormPayload } from '../context/WorkspaceContext';
-import type { CheckStatus, ProjectCurrency, TreasuryCheck } from '../types/app';
+import type {
+  BankAccount,
+  CheckStatus,
+  ProjectCurrency,
+  TreasuryCheck,
+} from '../types/app';
+import { formatBankAccountLabel } from '../utils/counterparties';
 import {
   formatJalaliDisplay,
   getTodayJalali,
@@ -21,6 +27,7 @@ interface CheckStatusModalProps {
   open: boolean;
   check: TreasuryCheck | null;
   currentBalance: number;
+  bankAccounts?: BankAccount[];
   currency: ProjectCurrency;
   onClose: () => void;
   onSave: (
@@ -33,11 +40,14 @@ export function CheckStatusModal({
   open,
   check,
   currentBalance,
+  bankAccounts = [],
   currency,
   onClose,
   onSave,
 }: CheckStatusModalProps) {
+  const safeBankAccounts = Array.isArray(bankAccounts) ? bankAccounts : [];
   const [status, setStatus] = useState<CheckStatus>('pending');
+  const [bankAccountIdRaw, setBankAccountIdRaw] = useState('');
   const [settlementDateJalali, setSettlementDateJalali] = useState('');
   const [transferredTo, setTransferredTo] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -46,12 +56,22 @@ export function CheckStatusModal({
   useEffect(() => {
     if (!open || !check) return;
     setStatus(check.status);
+    setBankAccountIdRaw(
+      check.bankAccountId
+        ? String(check.bankAccountId)
+        : safeBankAccounts[0]
+          ? String(safeBankAccounts[0].id)
+          : ''
+    );
     setSettlementDateJalali(check.settlementDateJalali || getTodayJalali());
     setTransferredTo(check.transferredTo || '');
     setError(null);
-  }, [open, check]);
+  }, [open, check, bankAccounts]);
 
   if (!open || !check) return null;
+
+  const selectedAccount =
+    safeBankAccounts.find((a) => String(a.id) === bankAccountIdRaw) ?? null;
 
   const cashDelta = computeCheckCashBalanceDelta(
     {
@@ -73,6 +93,10 @@ export function CheckStatusModal({
 
     let normalizedSettlement = '';
     if (status === 'cleared') {
+      if (safeBankAccounts.length > 0 && !selectedAccount) {
+        setError('برای ثبت وضعیت «پاس شده»، انتخاب حساب بانکی الزامی است.');
+        return;
+      }
       const parsed = parseJalaliDate(settlementDateJalali);
       if (!parsed.valid || !parsed.normalized) {
         setError(parsed.error || 'تاریخ وصول چک نامعتبر است.');
@@ -86,6 +110,12 @@ export function CheckStatusModal({
       status,
       settlementDateJalali: normalizedSettlement,
       transferredTo: status === 'transferred' ? transferredTo.trim() : '',
+      ...(status === 'cleared' && selectedAccount
+        ? {
+            bankAccountId: selectedAccount.id,
+            bankAccountName: formatBankAccountLabel(selectedAccount),
+          }
+        : {}),
     });
     setSaving(false);
 
@@ -166,24 +196,52 @@ export function CheckStatusModal({
           </div>
 
           {status === 'cleared' && (
-            <div>
-              <label
-                htmlFor="quick-settlement-date"
-                className="block text-xs font-semibold text-slate-700"
-              >
-                تاریخ وصول / پاس شدن (شمسی){' '}
-                <span className="text-red-600">*</span>
-              </label>
-              <input
-                id="quick-settlement-date"
-                type="text"
-                value={settlementDateJalali}
-                onChange={(e) =>
-                  setSettlementDateJalali(normalizeDigits(e.target.value))
-                }
-                placeholder="1405/09/15"
-                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none"
-              />
+            <div className="space-y-3">
+              {safeBankAccounts.length > 0 && (
+                <div>
+                  <label
+                    htmlFor="quick-bank-account"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    حساب بانکی مرتبط با پاس شدن چک{' '}
+                    <span className="text-red-600">*</span>
+                  </label>
+                  <select
+                    id="quick-bank-account"
+                    value={bankAccountIdRaw}
+                    onChange={(e) => setBankAccountIdRaw(e.target.value)}
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-700 focus:outline-none"
+                  >
+                    <option value="">حساب بانکی را انتخاب کنید...</option>
+                    {safeBankAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {formatBankAccountLabel(acc)} —{' '}
+                        {formatCurrencyValue(acc.balance, currency)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="quick-settlement-date"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  تاریخ وصول / پاس شدن (شمسی){' '}
+                  <span className="text-red-600">*</span>
+                </label>
+                <input
+                  id="quick-settlement-date"
+                  type="text"
+                  value={settlementDateJalali}
+                  onChange={(e) =>
+                    setSettlementDateJalali(normalizeDigits(e.target.value))
+                  }
+                  placeholder="1405/09/15"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none"
+                />
+              </div>
             </div>
           )}
 
@@ -209,14 +267,25 @@ export function CheckStatusModal({
           {cashDelta !== 0 && (
             <div className="rounded-lg border border-sky-200 bg-sky-50/70 p-3 text-xs space-y-1 tabular-nums">
               <div className="flex items-center justify-between text-sky-900">
-                <span>تأثیر بر موجودی نقدی:</span>
+                <span>تأثیر بر موجودی:</span>
                 <span className="font-bold">
                   {cashDelta > 0 ? '+' : '−'}
                   {formatCurrencyValue(Math.abs(cashDelta), currency)}
                 </span>
               </div>
+              {selectedAccount && (
+                <div className="flex items-center justify-between text-sky-900">
+                  <span>موجودی جدید «{selectedAccount.title}»:</span>
+                  <span className="font-bold">
+                    {formatCurrencyValue(
+                      selectedAccount.balance + cashDelta,
+                      currency
+                    )}
+                  </span>
+                </div>
+              )}
               <div className="flex items-center justify-between text-sky-950 font-extrabold">
-                <span>موجودی نقدی پس از ثبت:</span>
+                <span>موجودی کل خزانه پس از ثبت:</span>
                 <span>{formatCurrencyValue(nextBalance, currency)}</span>
               </div>
             </div>
