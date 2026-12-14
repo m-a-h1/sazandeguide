@@ -100,6 +100,7 @@ export function ExpensesRatesView({
   const [tagDraftRates, setTagDraftRates] = useState<Record<number, string>>({});
   const [editingTagRateId, setEditingTagRateId] = useState<number | null>(null);
   const [tagRateInputRaw, setTagRateInputRaw] = useState<string>('');
+  const [tagRatesExpanded, setTagRatesExpanded] = useState(false);
 
   // Drill-down category rate adjuster state
   const [rateDrillPath, setRateDrillPath] = useState<string[]>([]);
@@ -955,17 +956,49 @@ export function ExpensesRatesView({
             )}
           </div>
 
-          {/* Tag Rate Adjuster */}
+          {/* Tag Rate Adjuster (Collapsible Dropdown) */}
           <div className="border-t border-slate-100 pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-bold text-slate-900">
-                  درصد تعدیل برچسب‌ها (تگ‌ها)
-                </h2>
-                <p className="mt-0.5 text-[11px] text-slate-500">
-                  درصد غیرصفر هر برچسب، جایگزین نرخ دسته اصلی برای همهٔ ردیف‌های آن برچسب می‌شود (درصد مستقل ردیف همچنان اولویت بالاتری دارد).
-                </p>
-              </div>
+              <button
+                type="button"
+                onClick={() => setTagRatesExpanded((prev) => !prev)}
+                aria-expanded={tagRatesExpanded}
+                aria-controls="tag-rates-adjuster-panel"
+                className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-right transition-colors hover:bg-slate-50"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm font-bold text-slate-900">
+                      درصد تعدیل برچسب‌ها (تگ‌ها)
+                    </h2>
+                    <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 tabular-nums">
+                      {formatNumberFa(projectTags.length)} برچسب
+                    </span>
+                    {projectTags.some((t) => t.percentAdjustment !== 0) && (
+                      <span className="rounded bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-900 tabular-nums">
+                        {formatNumberFa(
+                          projectTags.filter((t) => t.percentAdjustment !== 0).length
+                        )}{' '}
+                        نرخ فعال
+                      </span>
+                    )}
+                  </div>
+                  {tagRatesExpanded && (
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      درصد غیرصفر هر برچسب، جایگزین نرخ دسته اصلی برای همهٔ ردیف‌های آن برچسب می‌شود (درصد مستقل ردیف همچنان اولویت بالاتری دارد).
+                    </p>
+                  )}
+                </div>
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 shrink-0">
+                  <span>{tagRatesExpanded ? 'بستن' : 'نمایش'}</span>
+                  <ChevronDown
+                    className={`h-4 w-4 transition-transform duration-150 ${
+                      tagRatesExpanded ? 'rotate-180' : ''
+                    }`}
+                  />
+                </span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setTagManagerOpen(true)}
@@ -976,109 +1009,113 @@ export function ExpensesRatesView({
               </button>
             </div>
 
-            {projectTags.length === 0 ? (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-slate-200 bg-slate-50/70 px-4 py-3 text-xs text-slate-600">
-                <span>
-                  هنوز برچسبی برای این پروژه تعریف نشده است. برچسب‌ها امکان تجمیع خریدهای تکراری و تنظیم درصد مشترک را می‌دهند.
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setTagManagerOpen(true)}
-                  className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
-                >
-                  ایجاد اولین برچسب
-                </button>
-              </div>
-            ) : (
-              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-6">
-                {projectTags.map((tag) => {
-                  const stats = tagBaseStats.get(tag.id) ?? {
-                    count: 0,
-                    baseSum: 0,
-                    items: [],
-                  };
-                  const weighted = computeWeightedTagPriceSummary(
-                    stats.items,
-                    activeProject.currency,
-                    tag.percentAdjustment
-                  );
-                  const inputValue =
-                    tagDraftRates[tag.id] ?? String(tag.percentAdjustment);
-
-                  return (
-                    <div
-                      key={tag.id}
-                      className="rounded-lg border border-slate-200 bg-slate-50 p-3"
+            {tagRatesExpanded && (
+              <div id="tag-rates-adjuster-panel" className="mt-3">
+                {projectTags.length === 0 ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-slate-200 bg-slate-50/70 px-4 py-3 text-xs text-slate-600">
+                    <span>
+                      هنوز برچسبی برای این پروژه تعریف نشده است. برچسب‌ها امکان تجمیع خریدهای تکراری و تنظیم درصد مشترک را می‌دهند.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setTagManagerOpen(true)}
+                      className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
                     >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <label
-                          htmlFor={`tag-rate-${tag.id}`}
-                          className="block truncate text-xs font-semibold text-slate-800"
-                          title={tag.name}
+                      ایجاد اولین برچسب
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-6">
+                    {projectTags.map((tag) => {
+                      const stats = tagBaseStats.get(tag.id) ?? {
+                        count: 0,
+                        baseSum: 0,
+                        items: [],
+                      };
+                      const weighted = computeWeightedTagPriceSummary(
+                        stats.items,
+                        activeProject.currency,
+                        tag.percentAdjustment
+                      );
+                      const inputValue =
+                        tagDraftRates[tag.id] ?? String(tag.percentAdjustment);
+
+                      return (
+                        <div
+                          key={tag.id}
+                          className="rounded-lg border border-slate-200 bg-slate-50 p-3"
                         >
-                          {tag.name}
-                        </label>
-                        {tag.percentAdjustment !== 0 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              handleTagCardRateBlur(tag.id);
-                              void updateTag(tag.id, { percentAdjustment: 0 });
-                            }}
-                            title="بازنشانی درصد برچسب به صفر"
-                            className="text-[11px] font-medium text-sky-800 hover:underline shrink-0"
-                          >
-                            ۰٪
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="mt-0.5 truncate text-[11px] text-slate-500 tabular-nums">
-                        {formatNumberFa(stats.count)} ردیف ·{' '}
-                        {formatCurrencyValue(
-                          stats.baseSum,
-                          activeProject.currency
-                        )}
-                      </div>
-
-                      {stats.count > 0 && weighted.averageBasePrice !== null && (
-                        <div className="mt-1 truncate text-[11px] text-slate-600 tabular-nums">
-                          میانگین: {weighted.averageBaseLabel}
-                        </div>
-                      )}
-
-                      <div className="mt-2 flex items-center gap-1.5">
-                        <input
-                          id={`tag-rate-${tag.id}`}
-                          type="text"
-                          inputMode="decimal"
-                          value={inputValue}
-                          onChange={(e) =>
-                            handleTagCardRateChange(tag.id, e.target.value)
-                          }
-                          onBlur={() => handleTagCardRateBlur(tag.id)}
-                          className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none"
-                        />
-                        <span className="text-xs font-semibold text-slate-500">
-                          ٪
-                        </span>
-                      </div>
-
-                      {stats.count > 0 &&
-                        weighted.averageAdjustedPrice !== null && (
-                          <div
-                            className={`mt-1.5 truncate text-[11px] tabular-nums ${
-                              tag.percentAdjustment !== 0
-                                ? 'font-semibold text-sky-900'
-                                : 'text-slate-500'
-                            }`}
-                          >
-                            با درصد: {weighted.averageAdjustedLabel}
+                          <div className="flex items-center justify-between gap-1.5">
+                            <label
+                              htmlFor={`tag-rate-${tag.id}`}
+                              className="block truncate text-xs font-semibold text-slate-800"
+                              title={tag.name}
+                            >
+                              {tag.name}
+                            </label>
+                            {tag.percentAdjustment !== 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleTagCardRateBlur(tag.id);
+                                  void updateTag(tag.id, { percentAdjustment: 0 });
+                                }}
+                                title="بازنشانی درصد برچسب به صفر"
+                                className="text-[11px] font-medium text-sky-800 hover:underline shrink-0"
+                              >
+                                ۰٪
+                              </button>
+                            )}
                           </div>
-                        )}
-                    </div>
-                  );
-                })}
+
+                          <div className="mt-0.5 truncate text-[11px] text-slate-500 tabular-nums">
+                            {formatNumberFa(stats.count)} ردیف ·{' '}
+                            {formatCurrencyValue(
+                              stats.baseSum,
+                              activeProject.currency
+                            )}
+                          </div>
+
+                          {stats.count > 0 && weighted.averageBasePrice !== null && (
+                            <div className="mt-1 truncate text-[11px] text-slate-600 tabular-nums">
+                              میانگین: {weighted.averageBaseLabel}
+                            </div>
+                          )}
+
+                          <div className="mt-2 flex items-center gap-1.5">
+                            <input
+                              id={`tag-rate-${tag.id}`}
+                              type="text"
+                              inputMode="decimal"
+                              value={inputValue}
+                              onChange={(e) =>
+                                handleTagCardRateChange(tag.id, e.target.value)
+                              }
+                              onBlur={() => handleTagCardRateBlur(tag.id)}
+                              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none"
+                            />
+                            <span className="text-xs font-semibold text-slate-500">
+                              ٪
+                            </span>
+                          </div>
+
+                          {stats.count > 0 &&
+                            weighted.averageAdjustedPrice !== null && (
+                              <div
+                                className={`mt-1.5 truncate text-[11px] tabular-nums ${
+                                  tag.percentAdjustment !== 0
+                                    ? 'font-semibold text-sky-900'
+                                    : 'text-slate-500'
+                                }`}
+                              >
+                                با درصد: {weighted.averageAdjustedLabel}
+                              </div>
+                            )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>
