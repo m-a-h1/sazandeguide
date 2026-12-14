@@ -212,10 +212,44 @@ export type AppSection =
   | 'expenses'
   | 'versions'
   | 'categories'
+  | 'media'
   | 'projects'
   | 'reports'
   | 'admin_reports'
   | 'team';
+
+export type MediaItemKind = 'folder' | 'file';
+
+export type MediaFileCategory =
+  | 'folder'
+  | 'image'
+  | 'pdf'
+  | 'spreadsheet'
+  | 'document'
+  | 'audio'
+  | 'video'
+  | 'archive'
+  | 'other';
+
+export interface ProjectMediaItem {
+  id: number;
+  projectId: number;
+  userId: number;
+  kind: MediaItemKind;
+  parentFolderId: number | null;
+  name: string;
+  description: string;
+  dateJalali: string;
+  fileName: string;
+  mimeType: string;
+  extension: string;
+  fileCategory: MediaFileCategory;
+  sizeBytes: number;
+  storage: 'none' | 's3' | 'db';
+  uploadedByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface CounterpartyCategory {
   id: number;

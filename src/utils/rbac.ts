@@ -44,6 +44,11 @@ export const SECTION_DEFINITIONS: SectionDefinition[] = [
     description: 'ساخت، ویرایش، مرتب‌سازی و مدیریت دسته‌ها و زیردسته‌ها',
   },
   {
+    id: 'media',
+    label: 'فایل‌ها و رسانه',
+    description: 'مدیریت فایل‌ها، تصاویر، PDF، اکسل و پوشه‌های مستندات پروژه',
+  },
+  {
     id: 'projects',
     label: 'مدیریت پروژه‌ها',
     description: 'ایجاد، ویرایش مشخصات فنی/مالی و مدیریت پروژه‌های مجموعه',
@@ -95,17 +100,17 @@ export const ROLE_PRESET_TEMPLATES: RolePresetTemplate[] = [
   },
   {
     name: 'سرپرست کارگاه',
-    description: 'ثبت هزینه‌های جزئی روزانه، گزارش کار روزانه، بارگذاری قبوض و دسته‌بندی‌ها',
-    allowedSections: ['detailed', 'categories', 'reports'],
+    description: 'ثبت هزینه‌های جزئی روزانه، فایل‌ها و مستندات پروژه، گزارش کار روزانه و دسته‌بندی‌ها',
+    allowedSections: ['detailed', 'categories', 'media', 'reports'],
   },
   {
     name: 'مهندس دفتر فنی و برآورد',
-    description: 'مدیریت اقلام جزئی، نرخ‌های تعدیل، نسخه‌های قیمت‌گذاری و گزارش روزانه',
-    allowedSections: ['dashboard', 'detailed', 'expenses', 'versions', 'categories', 'reports'],
+    description: 'مدیریت اقلام جزئی، نرخ‌های تعدیل، نسخه‌های قیمت‌گذاری، فایل‌های پروژه و گزارش روزانه',
+    allowedSections: ['dashboard', 'detailed', 'expenses', 'versions', 'categories', 'media', 'reports'],
   },
   {
     name: 'مدیر پروژه',
-    description: 'دسترسی عملیاتی کامل به پروژه‌ها، طرف‌حساب‌ها، خزانه‌داری و گزارش روزانه (به‌جز مدیریت کاربران)',
+    description: 'دسترسی عملیاتی کامل به پروژه‌ها، فایل‌ها، طرف‌حساب‌ها، خزانه‌داری و گزارش روزانه (به‌جز مدیریت کاربران)',
     allowedSections: [
       'dashboard',
       'detailed',
@@ -114,6 +119,7 @@ export const ROLE_PRESET_TEMPLATES: RolePresetTemplate[] = [
       'counterparties',
       'versions',
       'categories',
+      'media',
       'projects',
       'reports',
     ],

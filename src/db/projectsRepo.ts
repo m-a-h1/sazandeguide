@@ -11,6 +11,7 @@ import { ProjectModel, type ProjectDoc } from "../models/Project";
 import { TreasuryCheckModel } from "../models/TreasuryCheck";
 import { TreasuryInvoiceModel } from "../models/TreasuryInvoice";
 import { getCounterpartiesDataForUser } from "./counterpartiesRepo";
+import { deleteAllMediaForProject } from "./projectMediaRepo";
 import { getTreasuryDataForUser } from "./treasuryRepo";
 import {
   deriveDirectSubcategories,
@@ -466,6 +467,7 @@ export async function deleteProjectForUser(userId: number, projectId: number) {
       ExpenseModel.deleteMany({ projectId }),
       ExpenseTagModel.deleteMany({ projectId }),
       PricingVersionModel.deleteMany({ projectId }),
+      deleteAllMediaForProject(projectId),
       TreasuryCheckModel.updateMany(
         { userId, projectId },
         { $set: { projectId: null } }

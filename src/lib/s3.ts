@@ -77,6 +77,36 @@ export const uploadFileToS3 = async (fileBuffer: Buffer, s3Path: string, mimetyp
   };
 };
 
+export const uploadBufferToS3 = async (params: {
+  fileBuffer: Buffer;
+  s3Path: string;
+  contentType: string;
+  extension: string;
+  filenamePrefix?: string;
+}): Promise<S3UploadResponse> => {
+  const cleanExt = params.extension.replace(/[^a-z0-9]/gi, '').toLowerCase() || 'bin';
+  const timestamp = `${params.filenamePrefix ?? ''}${new Date().getTime()}-${randomUUID()}`;
+  const key =
+    process.env.NODE_ENV === "development"
+      ? `dev/${params.s3Path}/${timestamp}.${cleanExt}`
+      : `${params.s3Path}/${timestamp}.${cleanExt}`;
+
+  await s3.send(
+    new PutObjectCommand({
+      Bucket: bucketName,
+      Body: params.fileBuffer,
+      Key: key,
+      ContentType: params.contentType,
+    }),
+  );
+
+  return {
+    path: key,
+    url: `${baseUrl}/${key}`,
+    size: params.fileBuffer.length,
+  };
+};
+
 export const removeFileFromS3 = (filePath: string) =>
   s3.send(
     new DeleteObjectCommand({

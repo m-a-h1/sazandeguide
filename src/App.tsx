@@ -7,6 +7,7 @@ import {
   ClipboardList,
   Contact,
   FolderKanban,
+  FolderOpen,
   GitCompare,
   HardDrive,
   Landmark,
@@ -17,6 +18,7 @@ import {
   Plus,
   ReceiptText,
   ShieldAlert,
+  Upload,
   UserCog,
   X,
 } from 'lucide-react';
@@ -37,6 +39,7 @@ import { ProjectsView } from './components/ProjectsView';
 import { TeamManagementView } from './components/TeamManagementView';
 import { UserReportsView } from './components/UserReportsView';
 import { AdminReportsView } from './components/AdminReportsView';
+import { MediaView } from './components/MediaView';
 import { ProjectFormModal } from './components/ProjectFormModal';
 import { ManualExpenseModal } from './components/ManualExpenseModal';
 import { DetailedExpenseModal } from './components/DetailedExpenseModal';
@@ -56,6 +59,7 @@ const NAV_ITEMS: Array<{
   { id: 'counterparties', label: 'طرف‌حساب‌ها و همکاران', icon: Contact },
   { id: 'versions', label: 'نسخه‌های قیمت‌گذاری', icon: GitCompare },
   { id: 'categories', label: 'دسته‌بندی هزینه‌ها', icon: FolderKanban },
+  { id: 'media', label: 'فایل‌ها و رسانه', icon: FolderOpen },
   { id: 'projects', label: 'مدیریت پروژه‌ها', icon: Building2 },
   { id: 'reports', label: 'گزارش روزانه', icon: Mic },
   { id: 'admin_reports', label: 'گزارش‌های کاربران', icon: ClipboardCheck },
@@ -109,6 +113,7 @@ function MainWorkspaceShell() {
   const [treasuryInvoiceNonce, setTreasuryInvoiceNonce] = useState(0);
   const [counterpartyModalNonce, setCounterpartyModalNonce] = useState(0);
   const [teamUserModalNonce, setTeamUserModalNonce] = useState(0);
+  const [mediaUploadNonce, setMediaUploadNonce] = useState(0);
 
   const visibleNavItems = NAV_ITEMS.filter((item) =>
     allowedSections.includes(item.id)
@@ -317,9 +322,11 @@ function MainWorkspaceShell() {
                       ? 'گزارش کار روزانه'
                       : section === 'admin_reports'
                         ? 'بررسی گزارش‌های کاربران'
-                        : activeProject
-                          ? activeProject.name
-                          : 'سامانه برآورد ساخت'}
+                        : section === 'media'
+                          ? `${activeProject ? `${activeProject.name} — ` : ''}فایل‌ها و رسانه`
+                          : activeProject
+                            ? activeProject.name
+                            : 'سامانه برآورد ساخت'}
             </div>
           </div>
 
@@ -363,6 +370,16 @@ function MainWorkspaceShell() {
                   ثبت چک
                 </button>
               </>
+            ) : section === 'media' && allowedSections.includes('media') ? (
+              <button
+                type="button"
+                onClick={() => setMediaUploadNonce((n) => n + 1)}
+                disabled={!activeProject}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <Upload className="h-4 w-4" />
+                آپلود فایل
+              </button>
             ) : section === 'reports' || section === 'admin_reports' ? null : (section === 'detailed' || !allowedSections.includes('expenses')) &&
               allowedSections.includes('detailed') ? (
               <button
@@ -518,6 +535,10 @@ function MainWorkspaceShell() {
 
               {section === 'categories' && allowedSections.includes('categories') && (
                 <CategoriesView />
+              )}
+
+              {section === 'media' && allowedSections.includes('media') && (
+                <MediaView externalUploadNonce={mediaUploadNonce} />
               )}
 
               {section === 'projects' && allowedSections.includes('projects') && (

@@ -16,6 +16,7 @@ import { DailyReportModel } from '../models/DailyReport';
 import { DailyReportAudioModel } from '../models/DailyReportAudio';
 import { TreasuryCheckModel } from '../models/TreasuryCheck';
 import { TreasuryInvoiceModel } from '../models/TreasuryInvoice';
+import { deleteAllMediaForBuilder } from './projectMediaRepo';
 
 export interface PublicBuilderSummary {
   id: number;
@@ -162,6 +163,7 @@ export async function deleteBuilderAccount(
     CounterpartyCategoryModel.deleteMany({ userId: builderId }),
     TreasuryCheckModel.deleteMany({ userId: builderId }),
     TreasuryInvoiceModel.deleteMany({ userId: builderId }),
+    deleteAllMediaForBuilder(builderId),
   ];
 
   if (projectIds.length > 0) {
