@@ -10,6 +10,7 @@ import {
   requireAuth,
 } from '../../../../../../lib/serverAuth';
 import { validateDetailedExpenseInput } from '../../../../../../utils/detailedExpense';
+import { normalizeCategoryPath } from '../../../../../../utils/categoryTree';
 import { parseJalaliDate } from '../../../../../../utils/jalali';
 
 export const runtime = 'nodejs';
@@ -39,6 +40,12 @@ export async function PATCH(
     const body = await request.json().catch(() => ({}));
     const updates: Record<string, unknown> = {};
 
+    if (Array.isArray(body.categoryPath)) {
+      const cleanedPath = normalizeCategoryPath(body.categoryPath);
+      if (cleanedPath.length > 0) {
+        updates.categoryPath = cleanedPath;
+      }
+    }
     if (typeof body.categoryName === 'string' && body.categoryName.trim()) {
       updates.categoryName = body.categoryName.trim();
     }

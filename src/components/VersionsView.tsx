@@ -438,15 +438,19 @@ export function VersionsView({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4 text-xs">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
             {Object.entries(detailVersion.categoryRatesSnapshot).map(
-              ([catName, rate]) => (
+              ([rateKey, rate]) => (
                 <div
-                  key={catName}
-                  className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums"
+                  key={rateKey}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums"
                 >
-                  <span className="font-medium text-slate-700">{catName}</span>
-                  <span className="font-bold text-slate-900">
+                  <span className="font-medium text-slate-700">
+                    {rateKey.includes(' > ')
+                      ? rateKey.split(' > ').join(' › ')
+                      : rateKey}
+                  </span>
+                  <span className="font-bold text-slate-900 shrink-0">
                     {formatPercentFa(rate, { showPlus: true })}
                   </span>
                 </div>

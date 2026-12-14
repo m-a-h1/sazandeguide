@@ -34,10 +34,13 @@ export async function PATCH(
     }
 
     const body = await request.json().catch(() => ({}));
-    const { name, subcategories, sortOrder } = body ?? {};
+    const { name, subcategories, children, sortOrder } = body ?? {};
     const updates: Record<string, unknown> = {};
 
     if (typeof name === 'string' && name.trim()) updates.name = name.trim();
+    if (Array.isArray(children)) {
+      updates.children = children;
+    }
     if (Array.isArray(subcategories)) {
       updates.subcategories = subcategories
         .filter((s): s is string => typeof s === 'string' && s.trim() !== '')

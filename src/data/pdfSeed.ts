@@ -1,6 +1,14 @@
 import type { CategoryItem, ExpenseItem, Project } from "../types/app";
+import {
+  cloneDefault5GroupCategories,
+  type DefaultCategoryTemplateItem,
+} from "./defaultCategoryTree";
+import { normalizeCategoryNodes } from "../utils/categoryTree";
 
-export const DEFAULT_CATEGORIES_TEMPLATE: Array<{
+export const DEFAULT_CATEGORIES_TEMPLATE: DefaultCategoryTemplateItem[] =
+  cloneDefault5GroupCategories();
+
+export const LEGACY_PDF_CATEGORIES_TEMPLATE: Array<{
   name: string;
   sortOrder: number;
   subcategories: string[];
@@ -451,12 +459,13 @@ export function createClientSeedBundle(): {
     draftCategoryRates: {},
   };
 
-  const categories: CategoryItem[] = DEFAULT_CATEGORIES_TEMPLATE.map((c, idx) => ({
+  const categories: CategoryItem[] = LEGACY_PDF_CATEGORIES_TEMPLATE.map((c, idx) => ({
     id: idx + 1,
     projectId,
     name: c.name,
     sortOrder: c.sortOrder,
     subcategories: [...c.subcategories],
+    children: normalizeCategoryNodes([], c.subcategories, `leg${idx + 1}`),
   }));
 
   const catIdByName = new Map(categories.map((c) => [c.name, c.id]));
@@ -467,6 +476,7 @@ export function createClientSeedBundle(): {
     categoryId: catIdByName.get(item.categoryName) ?? null,
     categoryName: item.categoryName,
     subcategory: item.subcategory,
+    categoryPath: item.subcategory ? [item.categoryName, item.subcategory] : [item.categoryName],
     dateJalali: item.dateJalali,
     title: item.title,
     baseAmount: item.baseAmount,

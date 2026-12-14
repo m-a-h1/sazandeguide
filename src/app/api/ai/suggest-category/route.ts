@@ -34,7 +34,7 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json().catch(() => ({}));
-    const { title, categoriesList } = body ?? {};
+    const { title, categoriesList, pathsList } = body ?? {};
     if (!title || typeof title !== 'string' || !Array.isArray(categoriesList)) {
       return NextResponse.json(
         { error: 'نام هزینه و فهرست دسته‌ها الزامی است.' },
@@ -42,31 +42,41 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const prompt = `نام هزینه: «${title.trim()}»
-دسته‌ها و زیرمجموعه‌های موجود در پروژه:
-${categoriesList
-  .map(
-    (c: { name: string; subcategories: string[] }) =>
-      `- ${c.name}: [${(c.subcategories ?? []).join('، ')}]`
-  )
-  .join('\n')}
+    const formattedTree = Array.isArray(pathsList) && pathsList.length > 0
+      ? (pathsList as string[][])
+          .map((p) => `- ${Array.isArray(p) ? p.join(' > ') : ''}`)
+          .join('\n')
+      : categoriesList
+          .map(
+            (c: { name: string; subcategories?: string[] }) =>
+              `- ${c.name}: [${(c.subcategories ?? []).join('، ')}]`
+          )
+          .join('\n');
 
-بهترین دسته اصلی و زیردستهٔ مناسب برای این هزینه را فقط از میان فهرست بالا یا با یک زیردستهٔ دقیق فارسی پیشنهاد بده.`;
+    const prompt = `نام هزینه: «${title.trim()}»
+مسیرهای دسته‌بندی درختی موجود در پروژه (با جداکننده >):
+${formattedTree}
+
+دقیق‌ترین مسیر (دسته اصلی و زیردسته‌های تودرتو) مناسب این هزینه را از فهرست بالا به صورت آرایه categoryPath برگردان (اولین عنصر باید حتماً یکی از دسته‌های اصلی موجود باشد).`;
 
     const response = await ai.models.generateContent({
       model: 'gemini-3.1-flash-lite',
       contents: prompt,
       config: {
         systemInstruction:
-          'فقط به فارسی پاسخ بده و دقیقاً یک دسته اصلی از فهرست موجود انتخاب کن.',
+          'فقط به فارسی پاسخ بده و مسیر دقیق categoryPath را از دسته‌بندی موجود انتخاب کن.',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
           properties: {
+            categoryPath: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
             categoryName: { type: Type.STRING },
             subcategory: { type: Type.STRING },
           },
-          required: ['categoryName', 'subcategory'],
+          required: ['categoryPath', 'categoryName', 'subcategory'],
         },
       },
     });

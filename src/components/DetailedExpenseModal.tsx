@@ -36,10 +36,19 @@ import {
   formatNumberFa,
   parseStrictNumericInput,
 } from '../utils/pricing';
+import {
+  flattenCategoryTreePaths,
+  formatSubcategoryPathString,
+  getExpenseCategoryPath,
+  normalizeCategoryPath,
+  splitLegacySubcategoryPath,
+} from '../utils/categoryTree';
+import { HierarchicalCategoryPicker } from './HierarchicalCategoryPicker';
 
 interface DetailedExpenseSavePayload {
   categoryName: string;
   subcategory: string;
+  categoryPath: string[];
   tagId: number | null;
   dateJalali: string;
   title: string;
@@ -80,8 +89,7 @@ export function DetailedExpenseModal({
   const { getAuthHeaders } = useAuth();
   const { projectTags, createTag } = useWorkspace();
   const [title, setTitle] = useState('');
-  const [categoryName, setCategoryName] = useState('');
-  const [subcategory, setSubcategory] = useState('');
+  const [categoryPath, setCategoryPath] = useState<string[]>([]);
   const [tagId, setTagId] = useState<number | null>(null);
   const [quickTagOpen, setQuickTagOpen] = useState(false);
   const [quickTagName, setQuickTagName] = useState('');
@@ -140,8 +148,7 @@ export function DetailedExpenseModal({
             });
 
       setTitle(initialExpense.title);
-      setCategoryName(initialExpense.categoryName);
-      setSubcategory(initialExpense.subcategory);
+      setCategoryPath(getExpenseCategoryPath(initialExpense));
       setTagId(typeof initialExpense.tagId === 'number' ? initialExpense.tagId : null);
       setDateJalali(initialExpense.dateJalali);
       setUnitType(initUnitType);
@@ -165,8 +172,7 @@ export function DetailedExpenseModal({
       setImages(Array.isArray(initialExpense.images) ? initialExpense.images : []);
     } else {
       setTitle('');
-      setCategoryName(categories[0]?.name ?? 'مواد و مصالح');
-      setSubcategory('');
+      setCategoryPath(categories[0]?.name ? [categories[0].name] : []);
       setTagId(typeof initialTagId === 'number' ? initialTagId : null);
       setDateJalali(getTodayJalali());
       setUnitType('weight');
@@ -204,8 +210,9 @@ export function DetailedExpenseModal({
 
   if (!open) return null;
 
-  const selectedCat = categories.find((c) => c.name === categoryName);
-  const availableSubs = selectedCat?.subcategories ?? [];
+  const cleanedCategoryPath = normalizeCategoryPath(categoryPath);
+  const categoryName = cleanedCategoryPath[0] ?? categories[0]?.name ?? '';
+  const subcategory = formatSubcategoryPathString(cleanedCategoryPath.slice(1));
 
   const parsedQuantity = quantityRaw.trim()
     ? parseStrictNumericInput(quantityRaw)
@@ -387,6 +394,7 @@ export function DetailedExpenseModal({
         },
         body: JSON.stringify({
           title: title.trim(),
+          pathsList: flattenCategoryTreePaths(categories),
           categoriesList: categories.map((c) => ({
             name: c.name,
             subcategories: c.subcategories,
@@ -396,9 +404,13 @@ export function DetailedExpenseModal({
       const data = await res.json();
       if (!res.ok) {
         setAiError(data.error || 'پیشنهاد هوشمند انجام نشد.');
-      } else {
-        if (data.categoryName) setCategoryName(data.categoryName);
-        if (data.subcategory) setSubcategory(data.subcategory);
+      } else if (Array.isArray(data.categoryPath) && data.categoryPath.length > 0) {
+        setCategoryPath(normalizeCategoryPath(data.categoryPath));
+      } else if (data.categoryName) {
+        setCategoryPath([
+          data.categoryName,
+          ...splitLegacySubcategoryPath(data.subcategory ?? ''),
+        ]);
       }
     } catch {
       setAiError('خطا در ارتباط با سرویس پیشنهاد دسته‌بندی.');
@@ -594,9 +606,11 @@ export function DetailedExpenseModal({
     }
 
     setSaving(true);
+    const finalPath = cleanedCategoryPath.length > 0 ? cleanedCategoryPath : [categoryName.trim()];
     const ok = await onSave({
-      categoryName: categoryName.trim(),
-      subcategory: subcategory.trim(),
+      categoryName: finalPath[0],
+      subcategory: formatSubcategoryPathString(finalPath.slice(1)),
+      categoryPath: finalPath,
       tagId,
       dateJalali: dateCheck.normalized!,
       title: title.trim(),
@@ -735,59 +749,13 @@ export function DetailedExpenseModal({
             </div>
           </div>
 
-          {/* Row 2: Category & Subcategory */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label
-                htmlFor="det-cat"
-                className="block text-sm font-medium text-slate-700"
-              >
-                دسته اصلی <span className="text-red-600">*</span>
-              </label>
-              <select
-                id="det-cat"
-                value={categoryName}
-                onChange={(e) => {
-                  setCategoryName(e.target.value);
-                  setSubcategory('');
-                }}
-                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
-              >
-                {categoryName &&
-                  !categories.some((cat) => cat.name === categoryName) && (
-                    <option value={categoryName}>{categoryName}</option>
-                  )}
-                {categories.map((cat) => (
-                  <option key={cat.id} value={cat.name}>
-                    {cat.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label
-                htmlFor="det-sub"
-                className="block text-sm font-medium text-slate-700"
-              >
-                زیردسته / بخش
-              </label>
-              <input
-                id="det-sub"
-                type="text"
-                list="det-sub-options"
-                value={subcategory}
-                onChange={(e) => setSubcategory(e.target.value)}
-                placeholder="انتخاب یا نوشتن زیردسته (اختیاری)"
-                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
-              />
-              <datalist id="det-sub-options">
-                {availableSubs.map((sub) => (
-                  <option key={sub} value={sub} />
-                ))}
-              </datalist>
-            </div>
-          </div>
+          {/* Row 2: Hierarchical Cascading Category & Subcategories */}
+          <HierarchicalCategoryPicker
+            idPrefix="det-cat"
+            categories={categories}
+            value={cleanedCategoryPath}
+            onChange={setCategoryPath}
+          />
 
           {/* Row 2.5: Tag Selector + Quick Create */}
           <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">

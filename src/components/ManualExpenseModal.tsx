@@ -7,6 +7,15 @@ import type { CategoryItem, ExpenseItem, ProjectCurrency } from '../types/app';
 import { getTodayJalali, normalizeDigits, parseJalaliDate } from '../utils/jalali';
 import { formatCurrencyValue, parseStrictNumericInput } from '../utils/pricing';
 
+import {
+  flattenCategoryTreePaths,
+  formatSubcategoryPathString,
+  getExpenseCategoryPath,
+  normalizeCategoryPath,
+  splitLegacySubcategoryPath,
+} from '../utils/categoryTree';
+import { HierarchicalCategoryPicker } from './HierarchicalCategoryPicker';
+
 interface ManualExpenseModalProps {
   open: boolean;
   categories: CategoryItem[];
@@ -16,6 +25,7 @@ interface ManualExpenseModalProps {
   onSave: (data: {
     categoryName: string;
     subcategory: string;
+    categoryPath: string[];
     dateJalali: string;
     title: string;
     baseAmount: number;
@@ -31,8 +41,7 @@ export function ManualExpenseModal({
   onSave,
 }: ManualExpenseModalProps) {
   const { getAuthHeaders } = useAuth();
-  const [categoryName, setCategoryName] = useState('');
-  const [subcategory, setSubcategory] = useState('');
+  const [categoryPath, setCategoryPath] = useState<string[]>([]);
   const [dateJalali, setDateJalali] = useState('');
   const [title, setTitle] = useState('');
   const [baseAmountRaw, setBaseAmountRaw] = useState('');
@@ -44,14 +53,12 @@ export function ManualExpenseModal({
   useEffect(() => {
     if (!open) return;
     if (initialExpense) {
-      setCategoryName(initialExpense.categoryName);
-      setSubcategory(initialExpense.subcategory);
+      setCategoryPath(getExpenseCategoryPath(initialExpense));
       setDateJalali(initialExpense.dateJalali);
       setTitle(initialExpense.title);
       setBaseAmountRaw(String(initialExpense.baseAmount));
     } else {
-      setCategoryName(categories[0]?.name ?? 'مواد و مصالح');
-      setSubcategory('');
+      setCategoryPath(categories[0]?.name ? [categories[0].name] : []);
       setDateJalali(getTodayJalali());
       setTitle('');
       setBaseAmountRaw('');
@@ -62,8 +69,8 @@ export function ManualExpenseModal({
 
   if (!open) return null;
 
-  const selectedCat = categories.find((c) => c.name === categoryName);
-  const availableSubs = selectedCat?.subcategories ?? [];
+  const cleanedCategoryPath = normalizeCategoryPath(categoryPath);
+  const categoryName = cleanedCategoryPath[0] ?? categories[0]?.name ?? '';
   const parsedPreviewAmount = parseStrictNumericInput(baseAmountRaw);
 
   const handleSuggestCategory = async () => {
@@ -83,6 +90,7 @@ export function ManualExpenseModal({
         },
         body: JSON.stringify({
           title: title.trim(),
+          pathsList: flattenCategoryTreePaths(categories),
           categoriesList: categories.map((c) => ({
             name: c.name,
             subcategories: c.subcategories,
@@ -92,9 +100,13 @@ export function ManualExpenseModal({
       const data = await res.json();
       if (!res.ok) {
         setAiError(data.error || 'پیشنهاد هوشمند انجام نشد.');
-      } else {
-        if (data.categoryName) setCategoryName(data.categoryName);
-        if (data.subcategory) setSubcategory(data.subcategory);
+      } else if (Array.isArray(data.categoryPath) && data.categoryPath.length > 0) {
+        setCategoryPath(normalizeCategoryPath(data.categoryPath));
+      } else if (data.categoryName) {
+        setCategoryPath([
+          data.categoryName,
+          ...splitLegacySubcategoryPath(data.subcategory ?? ''),
+        ]);
       }
     } catch {
       setAiError('خطا در ارتباط با سرویس پیشنهاد دسته‌بندی.');
@@ -108,7 +120,7 @@ export function ManualExpenseModal({
     setError(null);
 
     if (!categoryName.trim()) {
-      setError('انتخاب یا وارد کردن دسته اصلی الزامی است.');
+      setError('انتخاب دسته اصلی الزامی است.');
       return;
     }
 
@@ -129,10 +141,15 @@ export function ManualExpenseModal({
       return;
     }
 
+    const finalPath =
+      cleanedCategoryPath.length > 0
+        ? cleanedCategoryPath
+        : [categoryName.trim()];
     setSaving(true);
     const ok = await onSave({
-      categoryName: categoryName.trim(),
-      subcategory: subcategory.trim(),
+      categoryName: finalPath[0],
+      subcategory: formatSubcategoryPathString(finalPath.slice(1)),
+      categoryPath: finalPath,
       dateJalali: dateCheck.normalized!,
       title: title.trim(),
       baseAmount: parsedAmount,
@@ -169,7 +186,7 @@ export function ManualExpenseModal({
         </div>
 
         <p className="mt-3 text-xs text-slate-500">
-          فیلدهای این فرم دقیقاً منطبق با پنج ستون استاندارد فایل اکسل است.
+          دسته اصلی اجباری و زیرمجموعه‌ها اختیاری هستند؛ هزینه می‌تواند در هر عمقی ثبت شود.
         </p>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
@@ -179,53 +196,12 @@ export function ManualExpenseModal({
             </div>
           )}
 
-          {/* Field 4 (placed ergonomically with AI suggest or exact order — let's keep exact 5 fields in clear order!) */}
-          <div>
-            <label
-              htmlFor="exp-cat"
-              className="block text-sm font-medium text-slate-700"
-            >
-              ۱. دسته اصلی <span className="text-red-600">*</span>
-            </label>
-            <select
-              id="exp-cat"
-              value={categoryName}
-              onChange={(e) => {
-                setCategoryName(e.target.value);
-                setSubcategory('');
-              }}
-              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
-            >
-              {categories.map((cat) => (
-                <option key={cat.id} value={cat.name}>
-                  {cat.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label
-              htmlFor="exp-sub"
-              className="block text-sm font-medium text-slate-700"
-            >
-              ۲. زیردسته / بخش
-            </label>
-            <input
-              id="exp-sub"
-              type="text"
-              list="exp-sub-options"
-              value={subcategory}
-              onChange={(e) => setSubcategory(e.target.value)}
-              placeholder="انتخاب از فهرست یا نوشتن زیردستهٔ جدید (اختیاری)"
-              className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
-            />
-            <datalist id="exp-sub-options">
-              {availableSubs.map((sub) => (
-                <option key={sub} value={sub} />
-              ))}
-            </datalist>
-          </div>
+          <HierarchicalCategoryPicker
+            idPrefix="man-cat"
+            categories={categories}
+            value={cleanedCategoryPath}
+            onChange={setCategoryPath}
+          />
 
           <div>
             <label

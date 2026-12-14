@@ -15,6 +15,7 @@ export interface ExpenseDoc {
   categoryId: number | null;
   categoryName: string;
   subcategory: string;
+  categoryPath?: string[];
   dateJalali: string;
   title: string;
   baseAmount: number;
@@ -53,6 +54,7 @@ const ExpenseSchema = new Schema<ExpenseDoc>(
     categoryId: { type: Number, default: null },
     categoryName: { type: String, required: true },
     subcategory: { type: String, default: '' },
+    categoryPath: { type: [String], default: [] },
     dateJalali: { type: String, required: true },
     title: { type: String, required: true },
     baseAmount: { type: Number, required: true },

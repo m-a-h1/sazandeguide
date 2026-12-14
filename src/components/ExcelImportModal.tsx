@@ -22,6 +22,7 @@ import {
 } from '../utils/excelParser';
 import { formatJalaliDisplay, normalizeDigits, parseJalaliDate } from '../utils/jalali';
 import { formatCurrencyValue, formatNumberFa } from '../utils/pricing';
+import { splitLegacySubcategoryPath } from '../utils/categoryTree';
 
 interface ExcelImportModalProps {
   open: boolean;
@@ -32,6 +33,7 @@ interface ExcelImportModalProps {
     items: Array<{
       categoryName: string;
       subcategory: string;
+      categoryPath?: string[];
       dateJalali: string;
       title: string;
       baseAmount: number;
@@ -229,14 +231,20 @@ export function ExcelImportModal({
 
     setSubmitting(true);
     const ok = await onImport(
-      activeValidRows.map((r) => ({
-        categoryName: r.categoryName.trim(),
-        subcategory: r.subcategory.trim(),
-        dateJalali: r.dateJalali.trim(),
-        title: r.title.trim(),
-        baseAmount: r.baseAmount!,
-        source: 'اکسل',
-      })),
+      activeValidRows.map((r) => {
+        const cat = r.categoryName.trim();
+        const sub = r.subcategory.trim();
+        const subParts = splitLegacySubcategoryPath(sub);
+        return {
+          categoryName: cat,
+          subcategory: sub,
+          categoryPath: cat ? [cat, ...subParts] : subParts,
+          dateJalali: r.dateJalali.trim(),
+          title: r.title.trim(),
+          baseAmount: r.baseAmount!,
+          source: 'اکسل',
+        };
+      }),
       importMode
     );
     setSubmitting(false);

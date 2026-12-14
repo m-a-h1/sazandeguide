@@ -1,4 +1,5 @@
-import { DEFAULT_CATEGORIES_TEMPLATE, PDF_SAMPLE_AUDIT_NOTE, PDF_SAMPLE_EXPENSES } from "../data/pdfSeed";
+import { cloneDefault5GroupCategories } from "../data/defaultCategoryTree";
+import { DEFAULT_CATEGORIES_TEMPLATE } from "../data/pdfSeed";
 import { connectToDatabase, DatabaseConfigError } from "../lib/mongodb";
 import { deleteProjectImageFromS3 } from "../lib/projectImages";
 import { CategoryModel, type CategoryDoc } from "../models/Category";
@@ -11,7 +12,21 @@ import { TreasuryCheckModel } from "../models/TreasuryCheck";
 import { TreasuryInvoiceModel } from "../models/TreasuryInvoice";
 import { getCounterpartiesDataForUser } from "./counterpartiesRepo";
 import { getTreasuryDataForUser } from "./treasuryRepo";
+import {
+  deriveDirectSubcategories,
+  ensureRelativePathInNodes,
+  formatSubcategoryPathString,
+  getExpenseCategoryPath,
+  normalizeCategoryNodes,
+  normalizeCategoryPath,
+  remapCategoryRateKeysForRename,
+} from "../utils/categoryTree";
+import {
+  formatMigratedFields,
+  mapLegacyExpenseTo5GroupPath,
+} from "../utils/legacyCategoryMigration";
 import type {
+  CategoryNode,
   ExpenseEntryMode,
   ExpenseImageAttachment,
   ExpenseUnitType,
@@ -78,12 +93,15 @@ function serializeProject(doc: ProjectDoc) {
 }
 
 function serializeCategory(doc: CategoryDoc) {
+  const legacySubs = Array.isArray(doc.subcategories) ? doc.subcategories : [];
+  const children = normalizeCategoryNodes(doc.children, legacySubs, `c${doc.id}`);
   return {
     id: doc.id,
     projectId: doc.projectId,
     name: doc.name,
     sortOrder: typeof doc.sortOrder === "number" ? doc.sortOrder : 0,
-    subcategories: Array.isArray(doc.subcategories) ? doc.subcategories : [],
+    subcategories: deriveDirectSubcategories(children),
+    children,
   };
 }
 
@@ -124,12 +142,19 @@ function serializeExpense(doc: ExpenseDoc) {
       }))
     : [];
 
+  const categoryPath = getExpenseCategoryPath({
+    categoryName: doc.categoryName,
+    subcategory: doc.subcategory ?? "",
+    categoryPath: Array.isArray(doc.categoryPath) ? doc.categoryPath : undefined,
+  });
+
   return {
     id: doc.id,
     projectId: doc.projectId,
     categoryId: typeof doc.categoryId === "number" ? doc.categoryId : null,
     categoryName: doc.categoryName,
-    subcategory: doc.subcategory ?? "",
+    subcategory: doc.subcategory || formatSubcategoryPathString(categoryPath.slice(1)),
+    categoryPath,
     tagId: typeof doc.tagId === "number" ? doc.tagId : null,
     tagName: doc.tagName ?? "",
     dateJalali: doc.dateJalali,
@@ -212,50 +237,34 @@ export async function getOrSeedUserWorkspace(userId: number) {
       await ProjectModel.create({
         id: projectId,
         userId,
-        name: "پروژه ی تستی",
-        address: "بلوار فردوسی (دادهٔ نمونه از گزارش پی‌دی‌اف)",
+        name: "پروژهٔ پیش‌فرض",
+        address: "",
         description: "",
         areaSqm: null,
         usefulAreaSqm: null,
         floors: null,
         units: null,
-        startDateJalali: "1405/07/27",
+        startDateJalali: "",
         endDateJalali: "",
         status: "در حال ساخت",
-        currency: "تعیین‌نشده",
+        currency: "تومان",
         taxPercent: 0,
         landPrice: 0,
         partnershipPercent: null,
-        pdfAuditNote: PDF_SAMPLE_AUDIT_NOTE,
+        pdfAuditNote: "",
         draftCategoryRates: {},
       });
 
-      const catStartId = await getNextSequenceRange("categories", DEFAULT_CATEGORIES_TEMPLATE.length);
-      const insertedCategories = await CategoryModel.insertMany(
-        DEFAULT_CATEGORIES_TEMPLATE.map((c, idx) => ({
+      const defaultTemplates = cloneDefault5GroupCategories();
+      const catStartId = await getNextSequenceRange("categories", defaultTemplates.length);
+      await CategoryModel.insertMany(
+        defaultTemplates.map((c, idx) => ({
           id: catStartId + idx,
           projectId,
           name: c.name,
           sortOrder: c.sortOrder,
           subcategories: [...c.subcategories],
-        })),
-      );
-
-      const catIdMap = new Map(insertedCategories.map((c) => [c.name, c.id]));
-
-      const expStartId = await getNextSequenceRange("expenses", PDF_SAMPLE_EXPENSES.length);
-      await ExpenseModel.insertMany(
-        PDF_SAMPLE_EXPENSES.map((item, idx) => ({
-          id: expStartId + idx,
-          projectId,
-          categoryId: catIdMap.get(item.categoryName) ?? null,
-          categoryName: item.categoryName,
-          subcategory: item.subcategory,
-          dateJalali: item.dateJalali,
-          title: item.title,
-          baseAmount: item.baseAmount,
-          overridePercent: null,
-          source: "نمونه",
+          children: c.children,
         })),
       );
 
@@ -363,14 +372,16 @@ export async function createProjectForUser(
       draftCategoryRates: {},
     });
 
-    const catStartId = await getNextSequenceRange("categories", DEFAULT_CATEGORIES_TEMPLATE.length);
+    const defaultTemplates = cloneDefault5GroupCategories();
+    const catStartId = await getNextSequenceRange("categories", defaultTemplates.length);
     const insertedCats = await CategoryModel.insertMany(
-      DEFAULT_CATEGORIES_TEMPLATE.map((c, idx) => ({
+      defaultTemplates.map((c, idx) => ({
         id: catStartId + idx,
         projectId,
         name: c.name,
         sortOrder: c.sortOrder,
         subcategories: [...c.subcategories],
+        children: c.children,
       })),
     );
 
@@ -481,7 +492,12 @@ export async function deleteProjectForUser(userId: number, projectId: number) {
 export async function createCategoryForProject(
   userId: number,
   projectId: number,
-  data: { name: string; subcategories?: string[]; sortOrder?: number },
+  data: {
+    name: string;
+    subcategories?: string[];
+    children?: CategoryNode[];
+    sortOrder?: number;
+  },
 ) {
   try {
     await connectToDatabase();
@@ -493,12 +509,19 @@ export async function createCategoryForProject(
     const maxOrder = existing.reduce((m, c) => Math.max(m, c.sortOrder), 0);
     const id = await getNextSequence("categories");
 
+    const children = normalizeCategoryNodes(
+      data.children,
+      data.subcategories ?? [],
+      `c${id}`,
+    );
+
     const created = await CategoryModel.create({
       id,
       projectId,
       name: data.name,
       sortOrder: data.sortOrder ?? maxOrder + 1,
-      subcategories: data.subcategories ?? [],
+      subcategories: deriveDirectSubcategories(children),
+      children,
     });
 
     return serializeCategory(created.toObject());
@@ -511,7 +534,12 @@ export async function updateCategoryForProject(
   userId: number,
   projectId: number,
   categoryId: number,
-  data: Partial<{ name: string; subcategories: string[]; sortOrder: number }>,
+  data: Partial<{
+    name: string;
+    subcategories: string[];
+    children: CategoryNode[];
+    sortOrder: number;
+  }>,
 ) {
   try {
     await connectToDatabase();
@@ -525,24 +553,138 @@ export async function updateCategoryForProject(
     }).lean();
     if (!oldCat) return null;
 
-    const updated = await CategoryModel.findOneAndUpdate({ id: categoryId, projectId }, { $set: data }, { returnDocument: "after" }).lean();
+    const updatePayload: Record<string, unknown> = {};
+    if (typeof data.name === "string" && data.name.trim()) {
+      updatePayload.name = data.name.trim();
+    }
+    if (typeof data.sortOrder === "number" && Number.isFinite(data.sortOrder)) {
+      updatePayload.sortOrder = data.sortOrder;
+    }
+    if (data.children !== undefined) {
+      const normalizedChildren = normalizeCategoryNodes(
+        data.children,
+        [],
+        `c${categoryId}`,
+      );
+      updatePayload.children = normalizedChildren;
+      updatePayload.subcategories = deriveDirectSubcategories(normalizedChildren);
+    } else if (data.subcategories !== undefined) {
+      const normalizedChildren = normalizeCategoryNodes(
+        [],
+        data.subcategories,
+        `c${categoryId}`,
+      );
+      updatePayload.children = normalizedChildren;
+      updatePayload.subcategories = deriveDirectSubcategories(normalizedChildren);
+    }
+
+    const updated = await CategoryModel.findOneAndUpdate(
+      { id: categoryId, projectId },
+      { $set: updatePayload },
+      { returnDocument: "after" },
+    ).lean();
 
     if (!updated) return null;
 
-    if (data.name && data.name !== oldCat.name) {
-      await ExpenseModel.updateMany({ projectId, categoryId }, { $set: { categoryName: data.name } });
+    const nextName = typeof updatePayload.name === "string" ? updatePayload.name : oldCat.name;
+    if (nextName && nextName !== oldCat.name) {
+      await Promise.all([
+        ExpenseModel.updateMany(
+          { projectId, categoryId, "categoryPath.0": { $exists: true } },
+          { $set: { categoryName: nextName, "categoryPath.0": nextName } },
+        ),
+        ExpenseModel.updateMany(
+          { projectId, categoryId, "categoryPath.0": { $exists: false } },
+          { $set: { categoryName: nextName } },
+        ),
+      ]);
 
       const rates = sanitizeRateRecord(owned.draftCategoryRates);
-      if (Object.prototype.hasOwnProperty.call(rates, oldCat.name)) {
-        rates[data.name] = rates[oldCat.name];
-        delete rates[oldCat.name];
-        await ProjectModel.updateOne({ id: projectId, userId }, { $set: { draftCategoryRates: rates } });
-      }
+      const remappedRates = remapCategoryRateKeysForRename(
+        rates,
+        [oldCat.name],
+        nextName,
+      );
+      await ProjectModel.updateOne(
+        { id: projectId, userId },
+        { $set: { draftCategoryRates: remappedRates } },
+      );
     }
 
     return serializeCategory(updated);
   } catch (error) {
     throw sanitizeDbError("updateCategoryForProject", error);
+  }
+}
+
+export async function resetProjectCategoriesToDefault(
+  userId: number,
+  projectId: number,
+) {
+  try {
+    await connectToDatabase();
+
+    const owned = await assertProjectOwnership(projectId, userId);
+    if (!owned) return null;
+
+    const defaultTemplates = cloneDefault5GroupCategories();
+    await CategoryModel.deleteMany({ projectId });
+    const catStartId = await getNextSequenceRange("categories", defaultTemplates.length);
+    const inserted = await CategoryModel.insertMany(
+      defaultTemplates.map((c, idx) => ({
+        id: catStartId + idx,
+        projectId,
+        name: c.name,
+        sortOrder: c.sortOrder,
+        subcategories: [...c.subcategories],
+        children: c.children,
+      })),
+    );
+
+    const catByName = new Map(inserted.map((c) => [c.name, c.id]));
+    const projectExpenses = await ExpenseModel.find({ projectId }).lean();
+    if (projectExpenses.length > 0) {
+      await ExpenseModel.bulkWrite(
+        projectExpenses.map((exp) => {
+          const mappedPath = mapLegacyExpenseTo5GroupPath({
+            title: exp.title,
+            categoryName: exp.categoryName,
+            subcategory: exp.subcategory ?? "",
+            categoryPath: Array.isArray(exp.categoryPath) ? exp.categoryPath : undefined,
+          });
+          const fields = formatMigratedFields(mappedPath);
+          return {
+            updateOne: {
+              filter: { id: exp.id, projectId },
+              update: {
+                $set: {
+                  categoryId: catByName.get(fields.categoryName) ?? null,
+                  categoryName: fields.categoryName,
+                  subcategory: fields.subcategory,
+                  categoryPath: fields.categoryPath,
+                },
+              },
+            },
+          };
+        }),
+      );
+    }
+
+    await ProjectModel.updateOne(
+      { id: projectId, userId },
+      { $set: { draftCategoryRates: {} } },
+    );
+
+    const updatedProjectExpenses = await ExpenseModel.find({ projectId })
+      .sort({ id: 1 })
+      .lean();
+
+    return {
+      categories: inserted.map((c) => serializeCategory(c.toObject())),
+      expenses: updatedProjectExpenses.map(serializeExpense),
+    };
+  } catch (error) {
+    throw sanitizeDbError("resetProjectCategoriesToDefault", error);
   }
 }
 
@@ -610,6 +752,7 @@ export async function createExpensesForProject(
   items: Array<{
     categoryName: string;
     subcategory: string;
+    categoryPath?: string[];
     tagId?: number | null;
     dateJalali: string;
     title: string;
@@ -645,30 +788,51 @@ export async function createExpensesForProject(
     const tagById = new Map<number, ExpenseTagDoc>(existingTags.map((t) => [t.id, t]));
     let maxOrder = existingCats.reduce((m, c) => Math.max(m, c.sortOrder), 0);
 
+    const normalizedPaths: string[][] = [];
+
     for (const item of items) {
-      let cat = catByName.get(item.categoryName);
+      const path = getExpenseCategoryPath({
+        categoryName: item.categoryName,
+        subcategory: item.subcategory,
+        categoryPath: item.categoryPath,
+      });
+      const rootName = path[0] || item.categoryName;
+      const subParts = path.slice(1);
+      normalizedPaths.push(path);
+
+      let cat = catByName.get(rootName);
       if (!cat) {
         maxOrder += 1;
         const catId = await getNextSequence("categories");
+        const ensured = ensureRelativePathInNodes([], subParts, `c${catId}`);
         const created = await CategoryModel.create({
           id: catId,
           projectId,
-          name: item.categoryName,
+          name: rootName,
           sortOrder: maxOrder,
-          subcategories: item.subcategory ? [item.subcategory] : [],
+          subcategories: deriveDirectSubcategories(ensured.nodes),
+          children: ensured.nodes,
         });
         cat = created.toObject();
         catByName.set(cat.name, cat);
-      } else if (item.subcategory && !cat.subcategories.includes(item.subcategory)) {
-        const updatedSubs = [...cat.subcategories, item.subcategory];
-        const updatedCat = await CategoryModel.findOneAndUpdate(
-          { id: cat.id, projectId },
-          { $set: { subcategories: updatedSubs } },
-          { returnDocument: "after" },
-        ).lean();
-        if (updatedCat) {
-          cat = updatedCat;
-          catByName.set(cat.name, cat);
+      } else if (subParts.length > 0) {
+        const currentChildren = normalizeCategoryNodes(
+          cat.children,
+          Array.isArray(cat.subcategories) ? cat.subcategories : [],
+          `c${cat.id}`,
+        );
+        const ensured = ensureRelativePathInNodes(currentChildren, subParts, `c${cat.id}`);
+        if (ensured.changed || !Array.isArray(cat.children) || cat.children.length === 0) {
+          const nextSubs = deriveDirectSubcategories(ensured.nodes);
+          const updatedCat = await CategoryModel.findOneAndUpdate(
+            { id: cat.id, projectId },
+            { $set: { children: ensured.nodes, subcategories: nextSubs } },
+            { returnDocument: "after" },
+          ).lean();
+          if (updatedCat) {
+            cat = updatedCat;
+            catByName.set(cat.name, cat);
+          }
         }
       }
     }
@@ -676,14 +840,18 @@ export async function createExpensesForProject(
     const expStartId = await getNextSequenceRange("expenses", items.length);
     const inserted = await ExpenseModel.insertMany(
       items.map((item, idx) => {
+        const path = normalizedPaths[idx];
+        const rootName = path[0] || item.categoryName;
+        const subDisplay = formatSubcategoryPathString(path.slice(1));
         const resolvedTag =
           typeof item.tagId === "number" ? tagById.get(item.tagId) ?? null : null;
         return {
           id: expStartId + idx,
           projectId,
-          categoryId: catByName.get(item.categoryName)?.id ?? null,
-          categoryName: item.categoryName,
-          subcategory: item.subcategory ?? "",
+          categoryId: catByName.get(rootName)?.id ?? null,
+          categoryName: rootName,
+          subcategory: subDisplay,
+          categoryPath: path,
           tagId: resolvedTag ? resolvedTag.id : null,
           tagName: resolvedTag ? resolvedTag.name : "",
           dateJalali: item.dateJalali,
@@ -722,6 +890,7 @@ export async function updateExpenseForProject(
     categoryId: number | null;
     categoryName: string;
     subcategory: string;
+    categoryPath: string[];
     tagId: number | null;
     dateJalali: string;
     title: string;
@@ -746,20 +915,57 @@ export async function updateExpenseForProject(
     const existing = await ExpenseModel.findOne({ id: expenseId, projectId }).lean();
     if (!existing) return null;
 
-    if (data.categoryName && data.subcategory) {
-      const cat = await CategoryModel.findOne({
-        projectId,
-        name: data.categoryName,
-      }).lean();
-      if (cat && !cat.subcategories.includes(data.subcategory)) {
-        await CategoryModel.updateOne(
-          { id: cat.id, projectId },
-          { $set: { subcategories: [...cat.subcategories, data.subcategory] } },
-        );
+    const cleanUpdates: Record<string, unknown> = { ...data };
+
+    const hasPathMutation =
+      data.categoryPath !== undefined ||
+      data.categoryName !== undefined ||
+      data.subcategory !== undefined;
+
+    if (hasPathMutation) {
+      const nextPath =
+        Array.isArray(data.categoryPath) && data.categoryPath.length > 0
+          ? normalizeCategoryPath(data.categoryPath)
+          : getExpenseCategoryPath({
+              categoryName: data.categoryName ?? existing.categoryName,
+              subcategory: data.subcategory ?? existing.subcategory ?? "",
+            });
+      if (nextPath.length > 0) {
+        const rootName = nextPath[0];
+        const subParts = nextPath.slice(1);
+        cleanUpdates.categoryName = rootName;
+        cleanUpdates.categoryPath = nextPath;
+        cleanUpdates.subcategory = formatSubcategoryPathString(subParts);
+
+        const cat = await CategoryModel.findOne({
+          projectId,
+          name: rootName,
+        }).lean();
+        if (cat) {
+          cleanUpdates.categoryId = cat.id;
+          if (subParts.length > 0) {
+            const currentChildren = normalizeCategoryNodes(
+              cat.children,
+              Array.isArray(cat.subcategories) ? cat.subcategories : [],
+              `c${cat.id}`,
+            );
+            const ensured = ensureRelativePathInNodes(currentChildren, subParts, `c${cat.id}`);
+            if (ensured.changed) {
+              await CategoryModel.updateOne(
+                { id: cat.id, projectId },
+                {
+                  $set: {
+                    children: ensured.nodes,
+                    subcategories: deriveDirectSubcategories(ensured.nodes),
+                  },
+                },
+              );
+            }
+          }
+        }
       }
     }
 
-    const cleanUpdates: Record<string, unknown> = { ...data };
     if (data.tagId !== undefined) {
       if (data.tagId === null) {
         cleanUpdates.tagId = null;
@@ -809,6 +1015,7 @@ export async function bulkSetSubcategoryOverrideForProject(
   categoryName: string,
   subcategory: string,
   overridePercent: number | null,
+  categoryPath?: string[],
 ) {
   try {
     await connectToDatabase();
@@ -816,15 +1023,29 @@ export async function bulkSetSubcategoryOverrideForProject(
     const owned = await assertProjectOwnership(projectId, userId);
     if (!owned) return null;
 
-    await ExpenseModel.updateMany({ projectId, categoryName, subcategory }, { $set: { overridePercent } });
+    const cleanPath = Array.isArray(categoryPath)
+      ? normalizeCategoryPath(categoryPath)
+      : [];
 
-    const updated = await ExpenseModel.find({
-      projectId,
-      categoryName,
-      subcategory,
-    })
-      .sort({ id: 1 })
-      .lean();
+    const filter =
+      cleanPath.length > 1
+        ? {
+            projectId,
+            $or: [
+              { categoryPath: cleanPath },
+              {
+                categoryName: cleanPath[0],
+                subcategory: formatSubcategoryPathString(cleanPath.slice(1)),
+              },
+            ],
+          }
+        : cleanPath.length === 1
+          ? { projectId, categoryName: cleanPath[0] }
+          : { projectId, categoryName, subcategory };
+
+    await ExpenseModel.updateMany(filter, { $set: { overridePercent } });
+
+    const updated = await ExpenseModel.find(filter).sort({ id: 1 }).lean();
 
     return updated.map(serializeExpense);
   } catch (error) {

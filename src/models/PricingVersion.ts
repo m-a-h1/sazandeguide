@@ -29,6 +29,7 @@ const VersionItemSnapshotSchema = new Schema<VersionItemSnapshot>(
     title: { type: String, required: true },
     categoryName: { type: String, required: true },
     subcategory: { type: String, default: '' },
+    categoryPath: { type: [String], default: [] },
     dateJalali: { type: String, required: true },
     baseAmount: { type: Number, required: true },
     referenceAmount: { type: Number, required: true },
@@ -45,6 +46,10 @@ const VersionItemSnapshotSchema = new Schema<VersionItemSnapshot>(
     estimatedAmount: { type: Number, required: true },
     diffFromBaseAmount: { type: Number, required: true },
     diffFromBasePercent: { type: Number, required: true },
+    shareOfDirectParentBasePercent: { type: Number, default: 0 },
+    shareOfDirectParentEstimatedPercent: { type: Number, default: 0 },
+    shareOfProjectBasePercent: { type: Number, default: 0 },
+    shareOfProjectEstimatedPercent: { type: Number, default: 0 },
   },
   { _id: false }
 );

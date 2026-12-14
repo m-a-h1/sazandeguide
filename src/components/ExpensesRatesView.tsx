@@ -2,12 +2,14 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowRight,
   ChevronDown,
   ChevronLeft,
   Download,
   Edit3,
   FileSpreadsheet,
   Filter,
+  FolderTree,
   Layers,
   Plus,
   RotateCcw,
@@ -17,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import type {
+  CategoryTreeSummaryNode,
   ExpenseItem,
   ExpenseTag,
   VersionItemSnapshot,
@@ -36,6 +39,14 @@ import {
   formatPercentFa,
   parseStrictNumericInput,
 } from '../utils/pricing';
+import {
+  flattenCategoryTreePaths,
+  formatCategoryPathDisplay,
+  formatSubcategoryPathString,
+  getExpenseCategoryPath,
+  resolveHierarchicalCategoryRate,
+  splitLegacySubcategoryPath,
+} from '../utils/categoryTree';
 import { createProjectExportWorkbook } from '../utils/excelParser';
 import { ConfirmModal } from './ConfirmModal';
 import { TagManagerModal } from './TagManagerModal';
@@ -90,6 +101,10 @@ export function ExpensesRatesView({
   const [editingTagRateId, setEditingTagRateId] = useState<number | null>(null);
   const [tagRateInputRaw, setTagRateInputRaw] = useState<string>('');
 
+  // Drill-down category rate adjuster state
+  const [rateDrillPath, setRateDrillPath] = useState<string[]>([]);
+  const [catRateDrafts, setCatRateDrafts] = useState<Record<string, string>>({});
+
   // Subcategory bulk rate state
   const [bulkCat, setBulkCat] = useState<string>('');
   const [bulkSub, setBulkSub] = useState<string>('');
@@ -103,6 +118,31 @@ export function ExpensesRatesView({
   const [expenseToDelete, setExpenseToDelete] = useState<ExpenseItem | null>(null);
 
   const isReadOnlyVersion = Boolean(activeVersion);
+
+  const drillContext = useMemo(() => {
+    const roots = displayedValuation.categoryTreeBreakdown ?? [];
+    const breadcrumbNodes: CategoryTreeSummaryNode[] = [];
+    let currentParent: CategoryTreeSummaryNode | null = null;
+    let currentList = roots;
+
+    for (const seg of rateDrillPath) {
+      const found = currentList.find((n) => n.name === seg) ?? null;
+      if (!found) {
+        break;
+      }
+      breadcrumbNodes.push(found);
+      currentParent = found;
+      currentList = found.children;
+    }
+
+    return {
+      roots,
+      breadcrumbNodes,
+      currentParent,
+      visibleNodes: currentList,
+      effectivePath: breadcrumbNodes.map((n) => n.name),
+    };
+  }, [displayedValuation.categoryTreeBreakdown, rateDrillPath]);
 
   const allSubcategoriesForFilter = useMemo(() => {
     const subs = new Set<string>();
@@ -118,7 +158,13 @@ export function ExpensesRatesView({
     const targetCat = bulkCat || projectCategories[0]?.name || '';
     const subs = new Set<string>();
     const catObj = projectCategories.find((c) => c.name === targetCat);
-    catObj?.subcategories.forEach((s) => subs.add(s));
+    if (catObj) {
+      for (const path of flattenCategoryTreePaths([catObj])) {
+        if (path.length > 1) {
+          subs.add(formatSubcategoryPathString(path.slice(1)));
+        }
+      }
+    }
     projectExpenses
       .filter((e) => e.categoryName === targetCat && e.subcategory)
       .forEach((e) => subs.add(e.subcategory));
@@ -437,18 +483,51 @@ export function ExpensesRatesView({
     }
   };
 
+  const handleCategoryRateInput = (rateKey: string, rawValue: string) => {
+    const normalized = normalizeDigits(rawValue);
+    setCatRateDrafts((prev) => ({ ...prev, [rateKey]: normalized }));
+    const trimmed = normalized.trim();
+    if (
+      trimmed === '' ||
+      trimmed === '-' ||
+      trimmed === '+' ||
+      trimmed.endsWith('.')
+    ) {
+      return;
+    }
+    const parsed = parseStrictNumericInput(trimmed);
+    if (parsed !== null) {
+      void updateDraftCategoryRate(rateKey, parsed);
+    }
+  };
+
+  const handleCategoryRateBlur = (rateKey: string) => {
+    setCatRateDrafts((prev) => {
+      if (!(rateKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[rateKey];
+      return next;
+    });
+  };
+
+  const handleClearCategoryNodeRate = (rateKey: string) => {
+    handleCategoryRateBlur(rateKey);
+    void updateDraftCategoryRate(rateKey, null);
+  };
+
   const handleApplySubcategoryRate = async (clear: boolean) => {
     const cat = bulkCat || projectCategories[0]?.name || '';
     const sub = bulkSub || subcategoriesForBulk[0] || '';
     if (!cat || !sub) return;
+    const categoryPath = [cat, ...splitLegacySubcategoryPath(sub)];
     if (clear) {
-      await setSubcategoryOverride(cat, sub, null);
+      await setSubcategoryOverride(cat, sub, null, categoryPath);
       setBulkPercentRaw('');
       return;
     }
     const parsed = parseStrictNumericInput(bulkPercentRaw);
     if (parsed === null) return;
-    await setSubcategoryOverride(cat, sub, parsed);
+    await setSubcategoryOverride(cat, sub, parsed, categoryPath);
   };
 
   const handleExportFiltered = () => {
@@ -588,51 +667,292 @@ export function ExpensesRatesView({
         </div>
       )}
 
-      {/* Category & Subcategory Rate Adjuster (Draft mode only) */}
+      {/* Category & Subcategory Drill-Down Rate Adjuster (Draft mode only) */}
       {!isReadOnlyVersion && (
         <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-5">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900">
-              درصد تعدیل دسته‌های اصلی (درصد منفی برای کاهش مجاز است)
-            </h2>
-            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-7">
-              {projectCategories.map((cat) => {
-                const currentRate =
-                  activeProject.draftCategoryRates?.[cat.name] ?? 0;
-                return (
-                  <div
-                    key={cat.id}
-                    className="rounded-lg border border-slate-200 bg-slate-50 p-3"
-                  >
-                    <label
-                      htmlFor={`cat-rate-${cat.id}`}
-                      className="block text-xs font-semibold text-slate-800 truncate"
-                      title={cat.name}
-                    >
-                      {cat.name}
-                    </label>
-                    <div className="mt-2 flex items-center gap-1.5">
+          <div className="space-y-3.5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                  <FolderTree className="h-4 w-4 text-sky-800" />
+                  درصد تعدیل دسته‌های اصلی و زیرمجموعه‌ها (درصد منفی برای کاهش مجاز است)
+                </h2>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  در حالت پایه فقط دسته‌های اصلی نمایش داده می‌شوند. برای ورود به زیرمجموعه‌ها و تنظیم درصد در عمق دلخواه روی شاخه کلیک کنید؛ هر زیردسته در صورت نداشتن درصد مستقل، نرخ والد خود را به ارث می‌برد.
+                </p>
+              </div>
+
+              {drillContext.effectivePath.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setRateDrillPath(drillContext.effectivePath.slice(0, -1))
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  <ArrowRight className="h-3.5 w-3.5" />
+                  بازگشت به سطح قبلی
+                </button>
+              )}
+            </div>
+
+            {/* Drill-down Breadcrumb */}
+            {drillContext.breadcrumbNodes.length > 0 && (
+              <nav
+                aria-label="مسیر دسته‌بندی نرخ"
+                className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+              >
+                <button
+                  type="button"
+                  onClick={() => setRateDrillPath([])}
+                  className="font-semibold text-sky-800 hover:underline"
+                >
+                  همهٔ دسته‌های اصلی
+                </button>
+                {drillContext.breadcrumbNodes.map((crumb, idx) => {
+                  const isLast = idx === drillContext.breadcrumbNodes.length - 1;
+                  return (
+                    <React.Fragment key={crumb.rateKey}>
+                      <ChevronLeft className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                      {isLast ? (
+                        <span className="font-bold text-slate-900">
+                          {crumb.name}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setRateDrillPath(crumb.path)}
+                          className="font-semibold text-sky-800 hover:underline"
+                        >
+                          {crumb.name}
+                        </button>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </nav>
+            )}
+
+            {/* Active Drilled Parent Card */}
+            {drillContext.currentParent && (() => {
+              const parentNode = drillContext.currentParent;
+              const parentResolved = resolveHierarchicalCategoryRate(
+                parentNode.path,
+                activeProject.draftCategoryRates ?? {}
+              );
+              const parentInputVal =
+                catRateDrafts[parentNode.rateKey] ??
+                String(parentResolved.rate);
+              const isRootParent = parentNode.path.length === 1;
+              const directShareOfBranch =
+                parentNode.totalEstimatedAmount > 0
+                  ? (parentNode.directEstimatedAmount /
+                      parentNode.totalEstimatedAmount) *
+                    100
+                  : 0;
+
+              return (
+                <div className="rounded-lg border border-sky-200 bg-sky-50/60 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-bold text-slate-900">
+                          شاخهٔ فعلی: {parentNode.name}
+                        </span>
+                        <span className="rounded bg-white px-2 py-0.5 text-[11px] font-bold text-sky-900 border border-sky-200 tabular-nums">
+                          {isRootParent
+                            ? `سهم از کل پروژه: ${formatPercentFa(parentNode.shareOfProjectEstimatedPercent)}`
+                            : `سهم از والد: ${formatPercentFa(parentNode.shareOfParentEstimatedPercent)}`}
+                        </span>
+                        {!isRootParent && (
+                          <span className="text-[11px] text-slate-600 tabular-nums">
+                            (سهم از کل پروژه:{' '}
+                            {formatPercentFa(
+                              parentNode.shareOfProjectEstimatedPercent
+                            )}
+                            )
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-600 tabular-nums">
+                        {formatNumberFa(parentNode.totalItemCount)} ردیف · برآورد کل شاخه:{' '}
+                        <strong className="text-slate-900">
+                          {formatCurrencyValue(
+                            parentNode.totalEstimatedAmount,
+                            activeProject.currency
+                          )}
+                        </strong>
+                        {parentNode.directItemCount > 0 &&
+                          parentNode.children.length > 0 && (
+                            <>
+                              {' · '}
+                              <span>
+                                اقلام ثبت‌شده مستقیماً در این سطح:{' '}
+                                {formatNumberFa(parentNode.directItemCount)} ردیف (
+                                {formatPercentFa(directShareOfBranch)})
+                              </span>
+                            </>
+                          )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label
+                        htmlFor={`cat-rate-${parentNode.rateKey}`}
+                        className="text-xs font-semibold text-slate-800"
+                      >
+                        نرخ این شاخه:
+                      </label>
                       <input
-                        id={`cat-rate-${cat.id}`}
-                        type="number"
-                        step="0.5"
-                        value={currentRate}
+                        id={`cat-rate-${parentNode.rateKey}`}
+                        type="text"
+                        inputMode="decimal"
+                        value={parentInputVal}
                         onChange={(e) =>
-                          updateDraftCategoryRate(
-                            cat.name,
-                            Number(e.target.value || 0)
+                          handleCategoryRateInput(
+                            parentNode.rateKey,
+                            e.target.value
                           )
                         }
-                        className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none"
+                        onBlur={() => handleCategoryRateBlur(parentNode.rateKey)}
+                        className="w-20 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none"
                       />
                       <span className="text-xs font-semibold text-slate-500">
                         ٪
                       </span>
+                      {!isRootParent && parentResolved.isExplicitAtTarget && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleClearCategoryNodeRate(parentNode.rateKey)
+                          }
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          بازگشت به ارث‌بری
+                        </button>
+                      )}
                     </div>
                   </div>
-                );
-              })}
-            </div>
+                </div>
+              );
+            })()}
+
+            {/* Cards for Current Level (Roots initially, or Children of drilled parent) */}
+            {drillContext.visibleNodes.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 p-4 text-xs text-slate-500">
+                این شاخه زیرمجموعه‌ای ندارد.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
+                {drillContext.visibleNodes.map((node) => {
+                  const isRoot = node.path.length === 1;
+                  const resolved = resolveHierarchicalCategoryRate(
+                    node.path,
+                    activeProject.draftCategoryRates ?? {}
+                  );
+                  const inputValue =
+                    catRateDrafts[node.rateKey] ?? String(resolved.rate);
+                  const shareValue = isRoot
+                    ? node.shareOfProjectEstimatedPercent
+                    : node.shareOfParentEstimatedPercent;
+
+                  return (
+                    <div
+                      key={node.rateKey}
+                      className="flex flex-col justify-between rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5"
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <label
+                            htmlFor={`cat-rate-${node.rateKey}`}
+                            className="block text-xs font-bold text-slate-900 leading-5"
+                            title={node.name}
+                          >
+                            {node.name}
+                          </label>
+                          <span className="rounded bg-white px-1.5 py-0.5 text-[11px] font-bold text-sky-900 border border-slate-200 tabular-nums shrink-0">
+                            {isRoot ? 'سهم از کل:' : 'سهم از والد:'}{' '}
+                            {formatPercentFa(shareValue)}
+                          </span>
+                        </div>
+
+                        <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                          {formatNumberFa(node.totalItemCount)} ردیف ·{' '}
+                          {formatCurrencyValue(
+                            node.totalEstimatedAmount,
+                            activeProject.currency
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            id={`cat-rate-${node.rateKey}`}
+                            type="text"
+                            inputMode="decimal"
+                            value={inputValue}
+                            onChange={(e) =>
+                              handleCategoryRateInput(
+                                node.rateKey,
+                                e.target.value
+                              )
+                            }
+                            onBlur={() => handleCategoryRateBlur(node.rateKey)}
+                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none"
+                          />
+                          <span className="text-xs font-semibold text-slate-500">
+                            ٪
+                          </span>
+                        </div>
+
+                        {!isRoot && (
+                          <div className="flex items-center justify-between gap-1 text-[10px]">
+                            {resolved.isExplicitAtTarget ? (
+                              <>
+                                <span className="font-semibold text-amber-800">
+                                  نرخ مستقل
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleClearCategoryNodeRate(node.rateKey)
+                                  }
+                                  className="text-sky-800 hover:underline"
+                                >
+                                  حذف (ارث‌بری)
+                                </button>
+                              </>
+                            ) : (
+                              <span className="text-slate-500 truncate">
+                                ارث‌بری از «
+                                {resolved.inheritedFromPath?.at(-1) ??
+                                  node.path[0]}
+                                »
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {node.children.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setRateDrillPath(node.path)}
+                            className="inline-flex w-full items-center justify-between rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-sky-900 hover:bg-sky-50"
+                          >
+                            <span>
+                              زیرمجموعه‌ها ({formatNumberFa(node.children.length)})
+                            </span>
+                            <ChevronLeft className="h-3.5 w-3.5 shrink-0" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Tag Rate Adjuster */}
@@ -1546,15 +1866,21 @@ export function ExpensesRatesView({
                         </td>
 
                         <td className="px-3 py-3 text-slate-700">
-                          <span>{item.categoryName}</span>
-                          {item.subcategory && (
-                            <>
-                              <span className="mx-1.5 text-slate-400">·</span>
-                              <span className="text-slate-500">
-                                {item.subcategory}
-                              </span>
-                            </>
-                          )}
+                          {(() => {
+                            const path = getExpenseCategoryPath(item);
+                            return (
+                              <>
+                                <div className="font-medium text-slate-800">
+                                  {path[0] || item.categoryName}
+                                </div>
+                                {path.length > 1 && (
+                                  <div className="mt-0.5 text-[11px] text-slate-500">
+                                    {formatCategoryPathDisplay(path.slice(1))}
+                                  </div>
+                                )}
+                              </>
+                            );
+                          })()}
                         </td>
 
                         <td className="px-3 py-3 font-medium text-slate-900 tabular-nums">
@@ -1632,9 +1958,20 @@ export function ExpensesRatesView({
                         </td>
 
                         <td className="px-3 py-3 font-bold text-slate-900 tabular-nums">
-                          {formatCurrencyValue(
-                            item.estimatedAmount,
-                            activeProject.currency
+                          <div>
+                            {formatCurrencyValue(
+                              item.estimatedAmount,
+                              activeProject.currency
+                            )}
+                          </div>
+                          {typeof item.shareOfDirectParentEstimatedPercent ===
+                            'number' && (
+                            <div className="mt-0.5 text-[11px] font-medium text-sky-800">
+                              سهم از والد:{' '}
+                              {formatPercentFa(
+                                item.shareOfDirectParentEstimatedPercent
+                              )}
+                            </div>
                           )}
                         </td>
 

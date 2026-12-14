@@ -29,7 +29,7 @@ export async function POST(
     }
 
     const body = await request.json().catch(() => ({}));
-    const { name, subcategories } = body ?? {};
+    const { name, subcategories, children } = body ?? {};
     if (!name || typeof name !== 'string' || !name.trim()) {
       return NextResponse.json(
         { error: 'نام دسته الزامی است.' },
@@ -49,6 +49,7 @@ export async function POST(
       {
         name: name.trim(),
         subcategories: subs,
+        children: Array.isArray(children) ? children : undefined,
       }
     );
     if (!created) {

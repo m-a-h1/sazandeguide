@@ -24,6 +24,7 @@ interface NewVersionModalProps {
 export function NewVersionModal({ open, onClose }: NewVersionModalProps) {
   const {
     activeProject,
+    projectCategories,
     projectExpenses,
     projectVersions,
     createPricingVersion,
@@ -57,6 +58,7 @@ export function NewVersionModal({ open, onClose }: NewVersionModalProps) {
 
     return calculateProjectValuation({
       expenses: projectExpenses,
+      categories: projectCategories,
       categoryRates: activeProject.draftCategoryRates ?? {},
       areaSqm: activeProject.areaSqm,
       usefulAreaSqm: activeProject.usefulAreaSqm,
@@ -67,6 +69,7 @@ export function NewVersionModal({ open, onClose }: NewVersionModalProps) {
     });
   }, [
     activeProject,
+    projectCategories,
     projectExpenses,
     projectVersions,
     referenceMode,

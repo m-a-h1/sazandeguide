@@ -1,5 +1,6 @@
 import type {
   CategoryBreakdownItem,
+  CategoryItem,
   ExpenseItem,
   PartnershipValuationMetrics,
   PricingVersion,
@@ -7,6 +8,11 @@ import type {
   ProjectValuation,
   VersionItemSnapshot,
 } from '../types/app';
+import {
+  computeCategoryTreeRollup,
+  getExpenseCategoryPath,
+  resolveHierarchicalCategoryRate,
+} from './categoryTree';
 import { normalizeDigits, toPersianDigits } from './jalali';
 
 /**
@@ -160,6 +166,7 @@ export function computePartnershipMetrics(params: {
 
 export function calculateProjectValuation(params: {
   expenses: ExpenseItem[];
+  categories?: CategoryItem[];
   categoryRates: Record<string, number>;
   tagRatesById?: Record<number, number>;
   areaSqm: number | null;
@@ -171,6 +178,7 @@ export function calculateProjectValuation(params: {
 }): ProjectValuation {
   const {
     expenses,
+    categories = [],
     categoryRates,
     tagRatesById = {},
     areaSqm,
@@ -201,10 +209,12 @@ export function calculateProjectValuation(params: {
     { baseAmount: number; estimatedAmount: number; itemCount: number }
   >();
 
-  const items: VersionItemSnapshot[] = expenses.map((exp) => {
-    const categoryRateApplied = Number.isFinite(categoryRates[exp.categoryName])
-      ? categoryRates[exp.categoryName]
-      : 0;
+  const rawItems: VersionItemSnapshot[] = expenses.map((exp) => {
+    const categoryPath = getExpenseCategoryPath(exp);
+    const categoryRateApplied = resolveHierarchicalCategoryRate(
+      categoryPath,
+      categoryRates
+    ).rate;
     const tagRateApplied =
       typeof exp.tagId === 'number' && Number.isFinite(tagRatesById[exp.tagId])
         ? tagRatesById[exp.tagId]
@@ -249,6 +259,7 @@ export function calculateProjectValuation(params: {
       title: exp.title,
       categoryName: exp.categoryName,
       subcategory: exp.subcategory,
+      categoryPath,
       dateJalali: exp.dateJalali,
       baseAmount: exp.baseAmount,
       referenceAmount,
@@ -262,6 +273,19 @@ export function calculateProjectValuation(params: {
       estimatedAmount,
       diffFromBaseAmount,
       diffFromBasePercent,
+    };
+  });
+
+  const treeRollup = computeCategoryTreeRollup(categories, rawItems);
+  const items: VersionItemSnapshot[] = rawItems.map((item) => {
+    const share = treeRollup.itemSharesByExpenseId.get(item.expenseId);
+    return {
+      ...item,
+      shareOfDirectParentBasePercent: share?.shareOfDirectParentBasePercent ?? 0,
+      shareOfDirectParentEstimatedPercent:
+        share?.shareOfDirectParentEstimatedPercent ?? 0,
+      shareOfProjectBasePercent: share?.shareOfProjectBasePercent ?? 0,
+      shareOfProjectEstimatedPercent: share?.shareOfProjectEstimatedPercent ?? 0,
     };
   });
 
@@ -327,6 +351,7 @@ export function calculateProjectValuation(params: {
     estimatedPerUsefulSqm,
     partnership,
     categoryBreakdown,
+    categoryTreeBreakdown: treeRollup.tree,
   };
 }
 
@@ -336,6 +361,7 @@ export function buildVersionPayload(params: {
   versionDateJalali: string;
   description: string;
   expenses: ExpenseItem[];
+  categories?: CategoryItem[];
   categoryRates: Record<string, number>;
   tagRatesById?: Record<number, number>;
   taxPercent?: number;
@@ -349,6 +375,7 @@ export function buildVersionPayload(params: {
     versionDateJalali,
     description,
     expenses,
+    categories = [],
     categoryRates,
     tagRatesById = {},
     taxPercent = 0,
@@ -359,6 +386,7 @@ export function buildVersionPayload(params: {
 
   const valuation = calculateProjectValuation({
     expenses,
+    categories,
     categoryRates,
     tagRatesById,
     areaSqm: null,

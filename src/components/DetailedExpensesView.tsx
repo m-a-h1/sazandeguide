@@ -43,6 +43,11 @@ import {
   formatNumberFa,
   formatPercentFa,
 } from '../utils/pricing';
+import {
+  computeCategoryTreeRollup,
+  formatCategoryPathDisplay,
+  getExpenseCategoryPath,
+} from '../utils/categoryTree';
 import { createDetailedExpensesExportWorkbook } from '../utils/excelParser';
 import { ConfirmModal } from './ConfirmModal';
 import { ImageLightboxModal } from './ImageLightboxModal';
@@ -119,6 +124,23 @@ export function DetailedExpensesView({
       }),
     [projectExpenses, summaryScope]
   );
+
+  const detailedParentShareMap = useMemo(() => {
+    const scopeExpenses =
+      summaryScope === 'all' ? projectExpenses : detailedExpenses;
+    const rollup = computeCategoryTreeRollup(
+      projectCategories,
+      scopeExpenses.map((e) => ({
+        expenseId: e.id,
+        categoryName: e.categoryName,
+        subcategory: e.subcategory,
+        categoryPath: getExpenseCategoryPath(e),
+        baseAmount: e.baseAmount,
+        estimatedAmount: e.baseAmount,
+      }))
+    );
+    return rollup.itemSharesByExpenseId;
+  }, [projectCategories, projectExpenses, detailedExpenses, summaryScope]);
 
   const subcategoriesForFilter = useMemo(() => {
     const subs = new Set<string>();
@@ -332,12 +354,19 @@ export function DetailedExpensesView({
         </td>
 
         <td className="px-3 py-3 text-slate-700">
-          <div className="font-medium text-slate-800">{item.categoryName}</div>
-          {item.subcategory && (
-            <div className="mt-0.5 text-[11px] text-slate-500">
-              {item.subcategory}
-            </div>
-          )}
+          {(() => {
+            const path = getExpenseCategoryPath(item);
+            return (
+              <>
+                <div className="font-medium text-slate-800">{path[0] || item.categoryName}</div>
+                {path.length > 1 && (
+                  <div className="mt-0.5 text-[11px] text-slate-500">
+                    {formatCategoryPathDisplay(path.slice(1))}
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </td>
 
         <td className="px-3 py-3 tabular-nums">
@@ -360,7 +389,16 @@ export function DetailedExpensesView({
         </td>
 
         <td className="px-3 py-3 font-bold text-slate-950 tabular-nums whitespace-nowrap">
-          {formatCurrencyValue(item.baseAmount, activeProject.currency)}
+          <div>{formatCurrencyValue(item.baseAmount, activeProject.currency)}</div>
+          {(() => {
+            const share = detailedParentShareMap.get(item.id);
+            if (!share) return null;
+            return (
+              <div className="mt-0.5 text-[11px] font-medium text-sky-800">
+                سهم از والد: {formatPercentFa(share.shareOfDirectParentBasePercent)}
+              </div>
+            );
+          })()}
         </td>
 
         <td className="px-3 py-3">

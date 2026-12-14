@@ -269,5 +269,56 @@ test('Tag percentage adjustment applies to tagged expenses and respects independ
   assert.equal(val.items[2].estimatedAmount, 105000000);
 });
 
+test('Hierarchical subcategory rate applies deeply while preserving override precedence (INDEPENDENT > TAG > CATEGORY)', () => {
+  const expenses = [
+    {
+      id: 1,
+      projectId: 1,
+      categoryId: 1,
+      categoryName: 'مصالح پایه و سازه',
+      subcategory: 'میلگرد / میلگرد 8',
+      categoryPath: ['مصالح پایه و سازه', 'میلگرد', 'میلگرد 8'],
+      dateJalali: '1405/08/01',
+      title: 'میلگرد ۸ پیروی از زیردسته',
+      baseAmount: 100000000,
+      overridePercent: null,
+      source: 'جزئیات' as const,
+    },
+    {
+      id: 2,
+      projectId: 1,
+      categoryId: 1,
+      categoryName: 'مصالح پایه و سازه',
+      subcategory: 'میلگرد / میلگرد 8',
+      categoryPath: ['مصالح پایه و سازه', 'میلگرد', 'میلگرد 8'],
+      dateJalali: '1405/08/01',
+      title: 'میلگرد ۸ با نرخ مستقل',
+      baseAmount: 100000000,
+      overridePercent: 40,
+      source: 'جزئیات' as const,
+    },
+  ];
+
+  const val = calculateProjectValuation({
+    expenses,
+    categoryRates: {
+      'مصالح پایه و سازه': 5,
+      'مصالح پایه و سازه > میلگرد': 15,
+      'مصالح پایه و سازه > میلگرد > میلگرد 8': 25,
+    },
+    areaSqm: null,
+  });
+
+  assert.equal(val.items[0].categoryRateApplied, 25);
+  assert.equal(val.items[0].effectivePercent, 25);
+  assert.equal(val.items[0].estimatedAmount, 125000000);
+
+  assert.equal(val.items[1].categoryRateApplied, 25);
+  assert.equal(val.items[1].rateSource, 'INDEPENDENT');
+  assert.equal(val.items[1].effectivePercent, 40);
+  assert.equal(val.items[1].estimatedAmount, 140000000);
+});
+
+
 
 

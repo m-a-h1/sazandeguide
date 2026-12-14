@@ -24,12 +24,19 @@ export interface Project {
   updatedAt?: string;
 }
 
+export interface CategoryNode {
+  id: string;
+  name: string;
+  children: CategoryNode[];
+}
+
 export interface CategoryItem {
   id: number;
   projectId: number;
   name: string;
   sortOrder: number;
   subcategories: string[];
+  children: CategoryNode[];
 }
 
 export type ExpenseEntryMode = 'general' | 'detailed';
@@ -62,6 +69,7 @@ export interface ExpenseItem {
   categoryId: number | null;
   categoryName: string;
   subcategory: string;
+  categoryPath?: string[];
   dateJalali: string;
   title: string;
   baseAmount: number;
@@ -84,6 +92,7 @@ export interface VersionItemSnapshot {
   title: string;
   categoryName: string;
   subcategory: string;
+  categoryPath?: string[];
   dateJalali: string;
   baseAmount: number;
   referenceAmount: number;
@@ -96,6 +105,10 @@ export interface VersionItemSnapshot {
   estimatedAmount: number;
   diffFromBaseAmount: number;
   diffFromBasePercent: number;
+  shareOfDirectParentBasePercent?: number;
+  shareOfDirectParentEstimatedPercent?: number;
+  shareOfProjectBasePercent?: number;
+  shareOfProjectEstimatedPercent?: number;
 }
 
 export interface PricingVersion {
@@ -127,6 +140,24 @@ export interface CategoryBreakdownItem {
   shareOfBasePercent: number;
   shareOfEstimatedPercent: number;
   itemCount: number;
+}
+
+export interface CategoryTreeSummaryNode {
+  nodeId: string;
+  name: string;
+  path: string[];
+  rateKey: string;
+  directBaseAmount: number;
+  directEstimatedAmount: number;
+  directItemCount: number;
+  totalBaseAmount: number;
+  totalEstimatedAmount: number;
+  totalItemCount: number;
+  shareOfParentBasePercent: number;
+  shareOfParentEstimatedPercent: number;
+  shareOfProjectBasePercent: number;
+  shareOfProjectEstimatedPercent: number;
+  children: CategoryTreeSummaryNode[];
 }
 
 export interface PartnershipValuationMetrics {
@@ -163,6 +194,7 @@ export interface ProjectValuation {
   estimatedPerUsefulSqm: number | null;
   partnership: PartnershipValuationMetrics;
   categoryBreakdown: CategoryBreakdownItem[];
+  categoryTreeBreakdown?: CategoryTreeSummaryNode[];
 }
 
 export interface AiCostAnalysis {

@@ -5,6 +5,7 @@ import {
   parsePositiveIntId,
   requireAuth,
 } from '../../../../../../lib/serverAuth';
+import { normalizeCategoryPath } from '../../../../../../utils/categoryTree';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -29,7 +30,10 @@ export async function POST(
     }
 
     const body = await request.json().catch(() => ({}));
-    const { categoryName, subcategory, overridePercent } = body ?? {};
+    const { categoryName, subcategory, categoryPath, overridePercent } = body ?? {};
+    const cleanPath = Array.isArray(categoryPath)
+      ? normalizeCategoryPath(categoryPath)
+      : undefined;
     if (!categoryName || typeof categoryName !== 'string' || !categoryName.trim()) {
       return NextResponse.json(
         { error: 'نام دسته الزامی است.' },
@@ -53,7 +57,8 @@ export async function POST(
       projectId,
       categoryName.trim(),
       typeof subcategory === 'string' ? subcategory.trim() : '',
-      pct
+      pct,
+      cleanPath
     );
     if (!updated) {
       return NextResponse.json({ error: 'پروژه یافت نشد.' }, { status: 404 });

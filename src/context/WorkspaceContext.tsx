@@ -6,6 +6,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { useAuth } from './AuthContext';
@@ -13,6 +14,7 @@ import type {
   AppSection,
   BankAccount,
   CategoryItem,
+  CategoryNode,
   CheckDirection,
   CheckStatus,
   Counterparty,
@@ -35,6 +37,11 @@ import {
   ALL_BUILDER_SECTIONS,
   sanitizeAllowedSections,
 } from '../utils/rbac';
+import {
+  computeCategoryTreeRollup,
+  getExpenseCategoryPath,
+  remapCategoryRateKeysForRename,
+} from '../utils/categoryTree';
 import {
   buildVersionPayload,
   calculateProjectValuation,
@@ -174,14 +181,15 @@ interface WorkspaceContextValue {
   deleteProject: (projectId: number) => Promise<boolean>;
 
   updateDraftCategoryRate: (
-    categoryName: string,
-    percent: number
+    rateKey: string,
+    percent: number | null
   ) => Promise<void>;
 
   addExpenses: (
     items: Array<{
       categoryName: string;
       subcategory: string;
+      categoryPath?: string[];
       tagId?: number | null;
       dateJalali: string;
       title: string;
@@ -213,7 +221,8 @@ interface WorkspaceContextValue {
   setSubcategoryOverride: (
     categoryName: string,
     subcategory: string,
-    overridePercent: number | null
+    overridePercent: number | null,
+    categoryPath?: string[]
   ) => Promise<boolean>;
   deleteExpense: (expenseId: number) => Promise<boolean>;
 
@@ -224,16 +233,21 @@ interface WorkspaceContextValue {
   ) => Promise<boolean>;
   deleteTag: (tagId: number) => Promise<boolean>;
 
-  createCategory: (name: string, subcategories: string[]) => Promise<boolean>;
+  createCategory: (
+    name: string,
+    subcategories: string[],
+    children?: CategoryNode[]
+  ) => Promise<boolean>;
   updateCategory: (
     categoryId: number,
-    updates: Partial<Pick<CategoryItem, 'name' | 'subcategories' | 'sortOrder'>>
+    updates: Partial<Pick<CategoryItem, 'name' | 'subcategories' | 'children' | 'sortOrder'>>
   ) => Promise<boolean>;
   reorderCategories: (orderedIds: number[]) => Promise<void>;
   deleteCategory: (
     categoryId: number,
     targetCategoryId: number | null
   ) => Promise<boolean>;
+  resetCategoriesToDefault: () => Promise<boolean>;
 
   createPricingVersion: (input: {
     name: string;
@@ -550,6 +564,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const draftValuation = useMemo(() => {
     return calculateProjectValuation({
       expenses: projectExpenses,
+      categories: projectCategories,
       categoryRates: activeProject?.draftCategoryRates ?? {},
       tagRatesById,
       areaSqm: activeProject?.areaSqm ?? null,
@@ -558,7 +573,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       landPrice: activeProject?.landPrice ?? 0,
       partnershipPercent: activeProject?.partnershipPercent ?? null,
     });
-  }, [projectExpenses, activeProject, tagRatesById]);
+  }, [projectExpenses, projectCategories, activeProject, tagRatesById]);
 
   const displayedValuation = useMemo((): ProjectValuation => {
     if (!activeVersion) return draftValuation;
@@ -607,8 +622,36 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }))
       .sort((a, b) => b.estimatedAmount - a.estimatedAmount);
 
+    const treeRollup = computeCategoryTreeRollup(
+      projectCategories,
+      activeVersion.itemsSnapshot
+    );
+    const enrichedItems = activeVersion.itemsSnapshot.map((item) => {
+      const share = treeRollup.itemSharesByExpenseId.get(item.expenseId);
+      return {
+        ...item,
+        categoryPath: getExpenseCategoryPath(item),
+        shareOfDirectParentBasePercent:
+          share?.shareOfDirectParentBasePercent ??
+          item.shareOfDirectParentBasePercent ??
+          0,
+        shareOfDirectParentEstimatedPercent:
+          share?.shareOfDirectParentEstimatedPercent ??
+          item.shareOfDirectParentEstimatedPercent ??
+          0,
+        shareOfProjectBasePercent:
+          share?.shareOfProjectBasePercent ??
+          item.shareOfProjectBasePercent ??
+          0,
+        shareOfProjectEstimatedPercent:
+          share?.shareOfProjectEstimatedPercent ??
+          item.shareOfProjectEstimatedPercent ??
+          0,
+      };
+    });
+
     return {
-      items: activeVersion.itemsSnapshot,
+      items: enrichedItems,
       totalBaseAmount: activeVersion.totalBaseAmount,
       totalReferenceAmount: activeVersion.totalReferenceAmount,
       totalEstimatedAmount: activeVersion.totalEstimatedAmount,
@@ -636,10 +679,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         partnershipPercent: activeVersion.partnershipPercentSnapshot ?? null,
       }),
       categoryBreakdown,
+      categoryTreeBreakdown: treeRollup.tree,
     };
   }, [
     activeVersion,
     draftValuation,
+    projectCategories,
     activeProject?.areaSqm,
     activeProject?.usefulAreaSqm,
   ]);
@@ -738,17 +783,55 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return true;
   };
 
-  const updateDraftCategoryRate = async (
-    categoryName: string,
-    percent: number
-  ) => {
-    if (!activeProject) return;
-    const nextRates = {
-      ...(activeProject.draftCategoryRates ?? {}),
-      [categoryName]: Number.isFinite(percent) ? percent : 0,
+  const rateUpdateSeqRef = useRef<Record<number, number>>({});
+
+  const updateDraftCategoryRate: WorkspaceContextValue['updateDraftCategoryRate'] =
+    async (rateKey, percent) => {
+      if (!activeProject) return;
+      const targetProjectId = activeProject.id;
+      const previousRates = { ...(activeProject.draftCategoryRates ?? {}) };
+      const nextRates = { ...previousRates };
+      if (percent === null) {
+        delete nextRates[rateKey];
+      } else {
+        nextRates[rateKey] = Number.isFinite(percent) ? percent : 0;
+      }
+
+      const seq = (rateUpdateSeqRef.current[targetProjectId] ?? 0) + 1;
+      rateUpdateSeqRef.current[targetProjectId] = seq;
+
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === targetProjectId ? { ...p, draftCategoryRates: nextRates } : p
+        )
+      );
+
+      setStorageError(null);
+      try {
+        const updated = await authFetch(`/api/projects/${targetProjectId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ draftCategoryRates: nextRates }),
+        });
+        if (rateUpdateSeqRef.current[targetProjectId] === seq) {
+          setProjects((prev) =>
+            prev.map((p) => (p.id === targetProjectId ? updated : p))
+          );
+        }
+      } catch (err: unknown) {
+        if (rateUpdateSeqRef.current[targetProjectId] === seq) {
+          setProjects((prev) =>
+            prev.map((p) =>
+              p.id === targetProjectId
+                ? { ...p, draftCategoryRates: previousRates }
+                : p
+            )
+          );
+        }
+        setStorageError(
+          err instanceof Error ? err.message : 'به‌روزرسانی نرخ دسته انجام نشد.'
+        );
+      }
     };
-    await updateProject(activeProject.id, { draftCategoryRates: nextRates });
-  };
 
   const addExpenses: WorkspaceContextValue['addExpenses'] = async (
     items,
@@ -795,16 +878,23 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setStorageError(null);
 
     try {
-      const updated = await authFetch(
+      const res = await authFetch(
         `/api/projects/${activeProjectId}/expenses/${expenseId}`,
         {
           method: 'PATCH',
           body: JSON.stringify(updates),
         }
       );
+      const updated = (res?.expense ?? res) as ExpenseItem;
       setExpenses((prev) =>
         prev.map((e) => (e.id === expenseId ? updated : e))
       );
+      if (Array.isArray(res?.categories)) {
+        setCategories((prev) => [
+          ...prev.filter((c) => c.projectId !== activeProjectId),
+          ...res.categories,
+        ]);
+      }
       return true;
     } catch (err: unknown) {
       setStorageError(
@@ -815,7 +905,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   };
 
   const setSubcategoryOverride: WorkspaceContextValue['setSubcategoryOverride'] =
-    async (categoryName, subcategory, overridePercent) => {
+    async (categoryName, subcategory, overridePercent, categoryPath) => {
       if (!activeProjectId) return false;
       setStorageError(null);
 
@@ -827,6 +917,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             body: JSON.stringify({
               categoryName,
               subcategory,
+              categoryPath,
               overridePercent,
             }),
           }
@@ -839,13 +930,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
 
       setExpenses((prev) =>
-        prev.map((e) =>
-          e.projectId === activeProjectId &&
-          e.categoryName === categoryName &&
-          e.subcategory === subcategory
+        prev.map((e) => {
+          if (e.projectId !== activeProjectId) return e;
+          if (Array.isArray(categoryPath) && categoryPath.length > 0) {
+            const expPath = getExpenseCategoryPath(e);
+            const matchesPrefix =
+              expPath.length >= categoryPath.length &&
+              categoryPath.every((seg, idx) => expPath[idx] === seg);
+            return matchesPrefix ? { ...e, overridePercent } : e;
+          }
+          return e.categoryName === categoryName && e.subcategory === subcategory
             ? { ...e, overridePercent }
-            : e
-        )
+            : e;
+        })
       );
       return true;
     };
@@ -968,7 +1065,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const createCategory: WorkspaceContextValue['createCategory'] = async (
     name,
-    subcategories
+    subcategories,
+    children
   ) => {
     if (!activeProjectId) return false;
     setStorageError(null);
@@ -977,7 +1075,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         `/api/projects/${activeProjectId}/categories`,
         {
           method: 'POST',
-          body: JSON.stringify({ name, subcategories }),
+          body: JSON.stringify({ name, subcategories, children }),
         }
       );
       setCategories((prev) => [...prev, created]);
@@ -1012,25 +1110,32 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       );
       if (updates.name && updates.name !== oldCat.name) {
         setExpenses((prev) =>
-          prev.map((e) =>
-            e.projectId === activeProjectId && e.categoryId === categoryId
-              ? { ...e, categoryName: updates.name! }
-              : e
-          )
+          prev.map((e) => {
+            if (e.projectId !== activeProjectId || e.categoryId !== categoryId) {
+              return e;
+            }
+            const nextPath = getExpenseCategoryPath(e);
+            nextPath[0] = updates.name!;
+            return {
+              ...e,
+              categoryName: updates.name!,
+              categoryPath: nextPath,
+            };
+          })
         );
         if (activeProject) {
-          const rates = { ...(activeProject.draftCategoryRates ?? {}) };
-          if (Object.prototype.hasOwnProperty.call(rates, oldCat.name)) {
-            rates[updates.name] = rates[oldCat.name];
-            delete rates[oldCat.name];
-            setProjects((prev) =>
-              prev.map((p) =>
-                p.id === activeProject.id
-                  ? { ...p, draftCategoryRates: rates }
-                  : p
-              )
-            );
-          }
+          const nextRates = remapCategoryRateKeysForRename(
+            activeProject.draftCategoryRates ?? {},
+            [oldCat.name],
+            updates.name
+          );
+          setProjects((prev) =>
+            prev.map((p) =>
+              p.id === activeProject.id
+                ? { ...p, draftCategoryRates: nextRates }
+                : p
+            )
+          );
         }
       }
       return true;
@@ -1103,6 +1208,54 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return true;
   };
 
+  const resetCategoriesToDefault: WorkspaceContextValue['resetCategoriesToDefault'] =
+    async () => {
+      if (!activeProjectId) return false;
+      setStorageError(null);
+      try {
+        const res = await authFetch(
+          `/api/projects/${activeProjectId}/categories/reset-default`,
+          { method: 'POST' }
+        );
+        if (Array.isArray(res?.categories)) {
+          const nextProjectCats = res.categories as CategoryItem[];
+          setCategories((prev) => [
+            ...prev.filter((c) => c.projectId !== activeProjectId),
+            ...nextProjectCats,
+          ]);
+          if (Array.isArray(res?.expenses)) {
+            const nextProjectExps = res.expenses as ExpenseItem[];
+            setExpenses((prev) => [
+              ...prev.filter((e) => e.projectId !== activeProjectId),
+              ...nextProjectExps,
+            ]);
+          } else {
+            const byName = new Map(nextProjectCats.map((c) => [c.name, c.id]));
+            setExpenses((prev) =>
+              prev.map((e) =>
+                e.projectId === activeProjectId && byName.has(e.categoryName)
+                  ? { ...e, categoryId: byName.get(e.categoryName)! }
+                  : e
+              )
+            );
+          }
+          setProjects((prev) =>
+            prev.map((p) =>
+              p.id === activeProjectId ? { ...p, draftCategoryRates: {} } : p
+            )
+          );
+        }
+        return true;
+      } catch (err: unknown) {
+        setStorageError(
+          err instanceof Error
+            ? err.message
+            : 'بازنشانی دسته‌بندی‌ها به ساختار پیش‌فرض انجام نشد.'
+        );
+        return false;
+      }
+    };
+
   const createPricingVersion: WorkspaceContextValue['createPricingVersion'] =
     async (input) => {
       if (!activeProject) return null;
@@ -1117,6 +1270,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         versionDateJalali: input.versionDateJalali,
         description: input.description,
         expenses: projectExpenses,
+        categories: projectCategories,
         categoryRates: activeProject.draftCategoryRates ?? {},
         tagRatesById,
         taxPercent: activeProject.taxPercent ?? 0,
@@ -1841,6 +1995,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         updateCategory,
         reorderCategories,
         deleteCategory,
+        resetCategoriesToDefault,
         createPricingVersion,
         updatePricingVersionMeta,
         deletePricingVersion,

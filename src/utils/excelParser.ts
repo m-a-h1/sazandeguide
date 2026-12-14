@@ -13,6 +13,7 @@ import {
   groupDetailedExpensesByTag,
   isDetailedExpense,
 } from './detailedExpense';
+import { getExpenseCategoryPath, formatSubcategoryPathString } from './categoryTree';
 import { getTodayJalali, normalizeDigits, parseJalaliDate } from './jalali';
 import { formatNumberFa } from './pricing';
 
@@ -398,13 +399,13 @@ export function validateMappedExcelRows(
 export function createSampleTemplateWorkbook(): Uint8Array {
   const rows = [
     [...EXCEL_STANDARD_HEADERS],
-    ['مواد و مصالح', 'سازه و اسکلت', '1405/07/27', 'آهن و میلگرد', 18010058501],
-    ['مواد و مصالح', 'سازه و اسکلت', '1405/07/27', 'بتن آماده', 8210670130],
-    ['پیمان و اجرا', 'سازه و اسکلت', '1405/07/27', 'هزینه آرماتوربندی', 5267800000],
-    ['حقوق و دستمزد', 'پرسنل کارگاه', '1405/07/27', 'هزینه حقوق و دستمزد', 7200300001],
-    ['اداری و تشکیلاتی', 'دفتر و بالاسری', '1405/07/27', 'هزینه اجاره دفتر', 137074443],
-    ['مالی و تسهیلات', 'بانکی', '1405/07/27', 'بهره پرداختی', 23713710000],
-    ['فروش و بازاریابی', 'تبلیغات', '1405/07/27', 'هزینه تبلیغات و آگهی', 250000000],
+    ['مصالح پایه و سازه', 'میلگرد / میلگرد 8', '1405/07/27', 'میلگرد نمره ۸', 18010058501],
+    ['مصالح پایه و سازه', 'بتن / بتن', '1405/07/27', 'بتن آماده', 8210670130],
+    ['پیمان، دستمزد و ابزار کار', 'هزینه های پیمان و دستمزد / پیمان / آرماتوربندی', '1405/07/27', 'هزینه آرماتوربندی', 5267800000],
+    ['پیمان، دستمزد و ابزار کار', 'حقوق / حقوق و دستمزد', '1405/07/27', 'هزینه حقوق و دستمزد', 7200300001],
+    ['هزینه‌های اداری، مجوز، مالی و فروش', 'هزینه های اداری و تشکیلاتی / اجاره دفتر', '1405/07/27', 'هزینه اجاره دفتر', 137074443],
+    ['هزینه‌های اداری، مجوز، مالی و فروش', 'هزینه های مالی / بهره پرداختی', '1405/07/27', 'بهره پرداختی', 23713710000],
+    ['هزینه‌های اداری، مجوز، مالی و فروش', 'هزینه های فروش / تبلیغات و آگهی', '1405/07/27', 'هزینه تبلیغات و آگهی', 250000000],
   ];
 
   const wb = XLSX.utils.book_new();
@@ -500,11 +501,15 @@ export function createProjectExportWorkbook(params: {
   items.forEach((item, idx) => {
     totalBase += item.baseAmount;
     totalEst += item.estimatedAmount;
+    const subPathStr =
+      formatSubcategoryPathString(getExpenseCategoryPath(item).slice(1)) ||
+      item.subcategory ||
+      '—';
     reportRows.push([
       idx + 1,
       item.title,
       item.categoryName,
-      item.subcategory || '—',
+      subPathStr,
       item.dateJalali,
       item.baseAmount,
       item.effectivePercent,
@@ -672,9 +677,13 @@ export function createProjectExportWorkbook(params: {
   // Sheet 2: Standard 5-column Base Expenses (re-importable!)
   const baseRows: (string | number)[][] = [[...EXCEL_STANDARD_HEADERS]];
   items.forEach((item) => {
+    const subPathStr =
+      formatSubcategoryPathString(getExpenseCategoryPath(item).slice(1)) ||
+      item.subcategory ||
+      '';
     baseRows.push([
       item.categoryName,
-      item.subcategory,
+      subPathStr,
       item.dateJalali,
       item.title,
       item.baseAmount,
@@ -852,12 +861,16 @@ export function createDetailedExpensesExportWorkbook(
           ? item.unitPrice
           : item.baseAmount;
 
+    const subPathStr =
+      formatSubcategoryPathString(getExpenseCategoryPath(item).slice(1)) ||
+      item.subcategory ||
+      '—';
     rows.push([
       rowIndex++,
       tagLabel,
       item.title,
       item.categoryName,
-      item.subcategory || '—',
+      subPathStr,
       item.dateJalali,
       getUnitTypeLabel(item.unitType),
       typeof item.quantity === 'number' ? item.quantity : '',

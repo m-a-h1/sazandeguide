@@ -736,41 +736,62 @@ export function DashboardView({
             </div>
           ) : (
             <div className="mt-4 space-y-4">
-              {displayedValuation.categoryBreakdown.map((cat) => (
-                <div key={cat.categoryName} className="space-y-1.5">
-                  <div className="flex items-baseline justify-between gap-2 text-xs">
-                    <div className="font-semibold text-slate-800">
-                      {cat.categoryName}{' '}
-                      <span className="font-normal text-slate-500 tabular-nums">
-                        ({formatNumberFa(cat.itemCount)} ردیف)
+              {displayedValuation.categoryBreakdown.map((cat) => {
+                const treeRoot = displayedValuation.categoryTreeBreakdown?.find(
+                  (n) => n.name === cat.categoryName
+                );
+                const activeChildren = (treeRoot?.children ?? []).filter(
+                  (c) => c.totalItemCount > 0 || c.totalEstimatedAmount > 0
+                );
+                return (
+                  <div key={cat.categoryName} className="space-y-1.5">
+                    <div className="flex items-baseline justify-between gap-2 text-xs">
+                      <div className="font-semibold text-slate-800">
+                        {cat.categoryName}{' '}
+                        <span className="font-normal text-slate-500 tabular-nums">
+                          ({formatNumberFa(cat.itemCount)} ردیف)
+                        </span>
+                      </div>
+                      <div className="font-bold text-slate-900 tabular-nums">
+                        {formatPercentFa(cat.shareOfEstimatedPercent)}
+                      </div>
+                    </div>
+                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+                      <div
+                        className="h-full rounded-full bg-sky-800 transition-all"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.max(1.5, cat.shareOfEstimatedPercent)
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums">
+                      <span>
+                        پایه: {formatCurrencyValue(cat.baseAmount, activeProject.currency)}
+                      </span>
+                      <span>
+                        برآوردی:{' '}
+                        {formatCurrencyValue(cat.estimatedAmount, activeProject.currency)}
                       </span>
                     </div>
-                    <div className="font-bold text-slate-900 tabular-nums">
-                      {formatPercentFa(cat.shareOfEstimatedPercent)}
-                    </div>
+                    {activeChildren.length > 0 && (
+                      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 border-r-2 border-slate-200 pr-2.5 text-[11px] text-slate-600 tabular-nums">
+                        {activeChildren.map((child) => (
+                          <span key={child.rateKey}>
+                            {child.name}:{' '}
+                            <strong className="text-sky-900">
+                              {formatPercentFa(child.shareOfParentEstimatedPercent)}
+                            </strong>{' '}
+                            از والد
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
-                    <div
-                      className="h-full rounded-full bg-sky-800 transition-all"
-                      style={{
-                        width: `${Math.min(
-                          100,
-                          Math.max(1.5, cat.shareOfEstimatedPercent)
-                        )}%`,
-                      }}
-                    />
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums">
-                    <span>
-                      پایه: {formatCurrencyValue(cat.baseAmount, activeProject.currency)}
-                    </span>
-                    <span>
-                      برآوردی:{' '}
-                      {formatCurrencyValue(cat.estimatedAmount, activeProject.currency)}
-                    </span>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>

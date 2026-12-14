@@ -13,6 +13,10 @@ import type {
   WeightUnit,
 } from '../../../../../types/app';
 import { validateDetailedExpenseInput } from '../../../../../utils/detailedExpense';
+import {
+  formatSubcategoryPathString,
+  normalizeCategoryPath,
+} from '../../../../../utils/categoryTree';
 import { parseJalaliDate } from '../../../../../utils/jalali';
 
 export const runtime = 'nodejs';
@@ -49,6 +53,7 @@ export async function POST(
     const validatedItems: Array<{
       categoryName: string;
       subcategory: string;
+      categoryPath?: string[];
       tagId?: number | null;
       dateJalali: string;
       title: string;
@@ -66,10 +71,24 @@ export async function POST(
     }> = [];
 
     for (const raw of items) {
+      const rawPath = Array.isArray(raw?.categoryPath)
+        ? normalizeCategoryPath(raw.categoryPath)
+        : [];
       const categoryName =
-        typeof raw?.categoryName === 'string' ? raw.categoryName.trim() : '';
+        rawPath[0] ||
+        (typeof raw?.categoryName === 'string' ? raw.categoryName.trim() : '');
       const subcategory =
-        typeof raw?.subcategory === 'string' ? raw.subcategory.trim() : '';
+        rawPath.length > 1
+          ? formatSubcategoryPathString(rawPath.slice(1))
+          : typeof raw?.subcategory === 'string'
+            ? raw.subcategory.trim()
+            : '';
+      const categoryPath =
+        rawPath.length > 0
+          ? rawPath
+          : subcategory
+            ? [categoryName, subcategory]
+            : [categoryName];
       const title = typeof raw?.title === 'string' ? raw.title.trim() : '';
       const dateRaw =
         typeof raw?.dateJalali === 'string' ? raw.dateJalali : '';
@@ -119,6 +138,7 @@ export async function POST(
         validatedItems.push({
           categoryName,
           subcategory,
+          categoryPath,
           tagId: parsedTagId,
           dateJalali: dateCheck.normalized!,
           title,
@@ -150,6 +170,7 @@ export async function POST(
         validatedItems.push({
           categoryName,
           subcategory,
+          categoryPath,
           tagId: parsedTagId,
           dateJalali: dateCheck.normalized!,
           title,
