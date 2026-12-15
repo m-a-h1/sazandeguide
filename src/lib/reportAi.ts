@@ -6,7 +6,10 @@ import {
 import type { DailyReport, ReportTranscriptionStatus } from '../types/app';
 import { stripMarkdownCodeFence } from '../utils/aiConfig';
 import {
+  buildReportSummaryPrompt,
+  cleanGeneratedReportSummary,
   isReportAiPending,
+  REPORT_SUMMARY_SYSTEM_INSTRUCTION,
   sanitizeAudioMimeType,
   type AllowedAudioMime,
 } from '../utils/dailyReport';
@@ -40,6 +43,9 @@ export async function summarizePersianText(params: {
   transcript?: string;
   notes?: string;
 }): Promise<string> {
+  const prompt = buildReportSummaryPrompt(params);
+  if (!prompt) return '';
+
   const active = await getActiveAiClient('summarizeReport');
   if (!active) {
     const status = await isActiveAiConfigured();
@@ -49,21 +55,11 @@ export async function summarizePersianText(params: {
     );
   }
 
-  const parts: string[] = [];
-  if (params.transcript?.trim()) {
-    parts.push(`متن پیاده‌سازی صدای کاربر:\n${params.transcript.trim()}`);
-  }
-  if (params.notes?.trim()) {
-    parts.push(`یادداشت متنی کاربر:\n${params.notes.trim()}`);
-  }
-  if (parts.length === 0) return '';
-
   const response = await active.client.models.generateContent({
     model: active.model,
-    contents: `عنوان گزارش: ${params.reportTitle || 'گزارش روزانه'}\n\n${parts.join('\n\n')}\n\nلطفاً یک خلاصهٔ مدیریتی دقیق، کوتاه و قابل فهم از کارهای انجام‌شده، موارد خرید یا اجرا، مشکلات احتمالی و پیگیری‌های مورد نیاز در این گزارش روزانه به زبان فارسی بنویس.`,
+    contents: prompt,
     config: {
-      systemInstruction:
-        'دستیار خلاصه‌سازی گزارش‌های روزانه پروژه‌های ساختمانی. خروجی را تماماً به زبان فارسی روان، دقیق، بدون اضافه‌گویی و بدون ساخت اطلاعات جعلی بنویس.',
+      systemInstruction: REPORT_SUMMARY_SYSTEM_INSTRUCTION,
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
@@ -71,7 +67,7 @@ export async function summarizePersianText(params: {
           summary: {
             type: Type.STRING,
             description:
-              'خلاصه فارسی ۲ تا ۵ جمله‌ای یا بولت‌دار از محورهای اصلی گزارش روزانه',
+              'خلاصه کوتاه فارسی فقط از کارها و موارد واقعی بیان‌شده در گزارش، بدون تیتر «خلاصه مدیریتی» و بدون ذکر بخش‌های غایب',
           },
         },
         required: ['summary'],
@@ -81,12 +77,14 @@ export async function summarizePersianText(params: {
 
   const raw = stripMarkdownCodeFence(response.text ?? '');
   if (!raw) return '';
+  let extracted = raw;
   try {
     const parsed = JSON.parse(raw) as { summary?: string };
-    return typeof parsed.summary === 'string' ? parsed.summary.trim() : '';
+    extracted = typeof parsed.summary === 'string' ? parsed.summary.trim() : '';
   } catch {
-    return raw;
+    extracted = raw;
   }
+  return cleanGeneratedReportSummary(extracted);
 }
 
 export async function transcribeAndSummarizeReportAudio(params: {

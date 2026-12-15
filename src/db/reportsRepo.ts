@@ -136,6 +136,7 @@ export async function createDailyReportRecord(input: {
   }
 
   const authorKey = `${input.authorActorType}:${input.authorActorId}`;
+  const isSelfAdmin = input.authorActorType === 'builder_admin';
   const created = await DailyReportModel.create({
     id: input.id,
     builderId: input.builderId,
@@ -157,9 +158,9 @@ export async function createDailyReportRecord(input: {
     summary: input.summary,
     transcriptionStatus: input.transcriptionStatus,
     transcriptionError: input.transcriptionError,
-    isRead: false,
-    readAt: null,
-    readByName: '',
+    isRead: isSelfAdmin,
+    readAt: isSelfAdmin ? new Date() : null,
+    readByName: isSelfAdmin ? input.authorName : '',
     projectId: projectName ? input.projectId : null,
     projectName,
   });
@@ -256,6 +257,69 @@ export async function markFilteredReportsRead(params: {
 
   return {
     modifiedCount: res.modifiedCount ?? 0,
+    totalUnreadCount,
+  };
+}
+
+export async function markReportIdsRead(params: {
+  builderId: number;
+  reportIds: number[];
+  readByName: string;
+}): Promise<{
+  modifiedIds: number[];
+  modifiedCount: number;
+  totalUnreadCount: number;
+}> {
+  await connectToDatabase();
+  const uniqueIds = Array.from(
+    new Set(
+      params.reportIds.filter((id) => Number.isInteger(id) && id > 0)
+    )
+  ).slice(0, 100);
+
+  if (uniqueIds.length === 0) {
+    const totalUnreadCount = await DailyReportModel.countDocuments({
+      builderId: params.builderId,
+      isRead: false,
+    });
+    return { modifiedIds: [], modifiedCount: 0, totalUnreadCount };
+  }
+
+  const unreadDocs = await DailyReportModel.find(
+    {
+      builderId: params.builderId,
+      id: { $in: uniqueIds },
+      isRead: false,
+    },
+    { id: 1 }
+  ).lean();
+
+  const modifiedIds = unreadDocs.map((doc) => doc.id);
+  if (modifiedIds.length > 0) {
+    await DailyReportModel.updateMany(
+      {
+        builderId: params.builderId,
+        id: { $in: modifiedIds },
+        isRead: false,
+      },
+      {
+        $set: {
+          isRead: true,
+          readAt: new Date(),
+          readByName: params.readByName,
+        },
+      }
+    );
+  }
+
+  const totalUnreadCount = await DailyReportModel.countDocuments({
+    builderId: params.builderId,
+    isRead: false,
+  });
+
+  return {
+    modifiedIds,
+    modifiedCount: modifiedIds.length,
     totalUnreadCount,
   };
 }

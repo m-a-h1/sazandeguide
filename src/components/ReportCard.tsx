@@ -27,6 +27,7 @@ import { formatJalaliDisplay, toPersianDigits } from '../utils/jalali';
 interface ReportCardProps {
   report: DailyReport;
   mode: 'user' | 'admin';
+  cardRef?: (el: HTMLElement | null) => void;
   onToggleRead?: (report: DailyReport, nextIsRead: boolean) => Promise<void>;
   onAutoMarkRead?: (report: DailyReport) => void;
   onRetryTranscribe?: (report: DailyReport) => Promise<void>;
@@ -48,6 +49,7 @@ function formatPersianTime(iso: string): string {
 export function ReportCard({
   report,
   mode,
+  cardRef,
   onToggleRead,
   onAutoMarkRead,
   onRetryTranscribe,
@@ -176,6 +178,9 @@ export function ReportCard({
 
   return (
     <article
+      ref={cardRef}
+      data-report-id={report.id}
+      data-report-unread={mode === 'admin' && !report.isRead ? 'true' : 'false'}
       className={`rounded-xl border bg-white p-4 transition-colors ${
         mode === 'admin' && !report.isRead
           ? 'border-amber-300 bg-amber-50/20'

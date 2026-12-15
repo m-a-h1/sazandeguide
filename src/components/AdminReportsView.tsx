@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCheck,
   ChevronLeft,
@@ -47,6 +47,28 @@ export function AdminReportsView() {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [markingAll, setMarkingAll] = useState<boolean>(false);
+
+  const reportsRef = useRef<DailyReport[]>([]);
+  reportsRef.current = reports;
+  const cardElementsRef = useRef<Map<number, HTMLElement>>(new Map());
+  const manuallyUnreadIdsRef = useRef<Set<number>>(new Set());
+  const inFlightReadIdsRef = useRef<Set<number>>(new Set());
+  const visibleTimersRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(
+    new Map()
+  );
+  const queuedReadIdsRef = useRef<Set<number>>(new Set());
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const registerCardElement = useCallback(
+    (reportId: number) => (el: HTMLElement | null) => {
+      if (el) {
+        cardElementsRef.current.set(reportId, el);
+      } else {
+        cardElementsRef.current.delete(reportId);
+      }
+    },
+    []
+  );
 
   const fetchAdminReports = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) {
@@ -145,6 +167,163 @@ export function AdminReportsView() {
     return () => clearInterval(intervalId);
   }, [hasPendingReports, fetchAdminReports]);
 
+  const flushBatchRead = useCallback(async () => {
+    const candidateIds = Array.from(queuedReadIdsRef.current).filter(
+      (id) =>
+        !manuallyUnreadIdsRef.current.has(id) &&
+        !inFlightReadIdsRef.current.has(id)
+    );
+    queuedReadIdsRef.current.clear();
+    if (candidateIds.length === 0) return;
+
+    candidateIds.forEach((id) => inFlightReadIdsRef.current.add(id));
+    try {
+      const res = await fetch('/api/reports/admin', {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(),
+        },
+        body: JSON.stringify({ reportIds: candidateIds }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return;
+
+      const rawModified: number[] = Array.isArray(data.modifiedIds)
+        ? data.modifiedIds
+        : candidateIds;
+      const modifiedSet = new Set(
+        rawModified.filter((id) => !manuallyUnreadIdsRef.current.has(id))
+      );
+
+      if (modifiedSet.size > 0) {
+        const currentById = new Map(reportsRef.current.map((r) => [r.id, r]));
+        const authorDeltas = new Map<string, number>();
+        let windowDelta = 0;
+
+        for (const id of modifiedSet) {
+          const item = currentById.get(id);
+          if (item && !item.isRead) {
+            windowDelta += 1;
+            authorDeltas.set(
+              item.authorKey,
+              (authorDeltas.get(item.authorKey) ?? 0) + 1
+            );
+          }
+        }
+
+        const nowIso = new Date().toISOString();
+        setReports((prev) =>
+          prev.map((r) =>
+            modifiedSet.has(r.id)
+              ? { ...r, isRead: true, readAt: r.readAt ?? nowIso }
+              : r
+          )
+        );
+        if (windowDelta > 0) {
+          setWindowUnreadCount((prev) => Math.max(0, prev - windowDelta));
+          setAuthors((prev) =>
+            prev.map((a) => {
+              const dec = authorDeltas.get(a.authorKey) ?? 0;
+              return dec > 0
+                ? { ...a, unreadCount: Math.max(0, a.unreadCount - dec) }
+                : a;
+            })
+          );
+        }
+      }
+
+      if (typeof data.totalUnreadCount === 'number') {
+        setUnreadReportsCount(data.totalUnreadCount);
+      }
+    } finally {
+      candidateIds.forEach((id) => inFlightReadIdsRef.current.delete(id));
+    }
+  }, [getAuthHeaders, setUnreadReportsCount]);
+
+  const unreadIdsKey = reports
+    .filter((r) => !r.isRead)
+    .map((r) => r.id)
+    .join(',');
+
+  useEffect(() => {
+    if (!unreadIdsKey || typeof IntersectionObserver === 'undefined') return;
+
+    const unreadIdSet = new Set(
+      unreadIdsKey
+        .split(',')
+        .map((v) => Number(v))
+        .filter((n) => Number.isInteger(n) && n > 0)
+    );
+
+    const timersMap = visibleTimersRef.current;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const id = Number((entry.target as HTMLElement).dataset.reportId);
+          if (!Number.isInteger(id) || id <= 0) continue;
+
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.45) {
+            if (
+              !manuallyUnreadIdsRef.current.has(id) &&
+              !inFlightReadIdsRef.current.has(id) &&
+              !timersMap.has(id)
+            ) {
+              const timer = setTimeout(() => {
+                timersMap.delete(id);
+                if (
+                  !manuallyUnreadIdsRef.current.has(id) &&
+                  !inFlightReadIdsRef.current.has(id)
+                ) {
+                  queuedReadIdsRef.current.add(id);
+                  if (flushTimerRef.current) {
+                    clearTimeout(flushTimerRef.current);
+                  }
+                  flushTimerRef.current = setTimeout(() => {
+                    flushTimerRef.current = null;
+                    void flushBatchRead();
+                  }, 150);
+                }
+              }, 1200);
+              timersMap.set(id, timer);
+            }
+          } else {
+            const existing = timersMap.get(id);
+            if (existing) {
+              clearTimeout(existing);
+              timersMap.delete(id);
+            }
+          }
+        }
+      },
+      { threshold: [0, 0.45] }
+    );
+
+    for (const id of unreadIdSet) {
+      if (manuallyUnreadIdsRef.current.has(id)) continue;
+      const el = cardElementsRef.current.get(id);
+      if (el) observer.observe(el);
+    }
+
+    return () => {
+      observer.disconnect();
+      for (const timer of timersMap.values()) {
+        clearTimeout(timer);
+      }
+      timersMap.clear();
+    };
+  }, [unreadIdsKey, flushBatchRead]);
+
+  useEffect(() => {
+    return () => {
+      if (flushTimerRef.current) {
+        clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const handlePresetChange = (nextPreset: ReportRangePreset) => {
     setPreset(nextPreset);
     setWindowPage(1);
@@ -162,6 +341,18 @@ export function AdminReportsView() {
   };
 
   const handleToggleRead = async (report: DailyReport, nextIsRead: boolean) => {
+    if (!nextIsRead) {
+      manuallyUnreadIdsRef.current.add(report.id);
+      queuedReadIdsRef.current.delete(report.id);
+      const pendingTimer = visibleTimersRef.current.get(report.id);
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        visibleTimersRef.current.delete(report.id);
+      }
+    } else {
+      manuallyUnreadIdsRef.current.delete(report.id);
+    }
+
     try {
       const res = await fetch(`/api/reports/${report.id}/read`, {
         method: 'PATCH',
@@ -215,6 +406,7 @@ export function AdminReportsView() {
   const handleMarkAllFilteredRead = async () => {
     setMarkingAll(true);
     setError(null);
+    manuallyUnreadIdsRef.current.clear();
     try {
       const res = await fetch('/api/reports/admin', {
         method: 'PATCH',
@@ -625,6 +817,7 @@ export function AdminReportsView() {
               {reports.map((report) => (
                 <ReportCard
                   key={report.id}
+                  cardRef={registerCardElement(report.id)}
                   report={report}
                   mode="admin"
                   onToggleRead={handleToggleRead}

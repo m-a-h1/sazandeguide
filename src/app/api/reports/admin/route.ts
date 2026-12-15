@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   listAdminDailyReports,
   markFilteredReportsRead,
+  markReportIdsRead,
 } from '../../../../db/reportsRepo';
 import { recoverStaleProcessingReports } from '../../../../lib/reportAi';
 import { handleRouteError, requireAuth } from '../../../../lib/serverAuth';
@@ -61,6 +62,19 @@ export async function PATCH(request: NextRequest) {
 
   try {
     const body = await request.json().catch(() => ({}));
+
+    if (Array.isArray(body?.reportIds)) {
+      const reportIds = body.reportIds
+        .map((val: unknown) => Number(val))
+        .filter((num: number) => Number.isInteger(num) && num > 0);
+      const result = await markReportIdsRead({
+        builderId: auth.dbUserId,
+        reportIds,
+        readByName: auth.displayName,
+      });
+      return NextResponse.json(result);
+    }
+
     const preset = parsePreset(body?.preset);
     const dateJalali =
       typeof body?.date === 'string' ? body.date : undefined;

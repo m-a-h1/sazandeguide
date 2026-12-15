@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildReportSummaryPrompt,
+  cleanGeneratedReportSummary,
   DEFAULT_DAILY_REPORT_TITLE,
   detectAudioMimeFromBytes,
   formatAudioDuration,
@@ -8,6 +10,7 @@ import {
   isReportAiPending,
   mapMicrophoneErrorToPersian,
   normalizeReportTitle,
+  REPORT_SUMMARY_SYSTEM_INSTRUCTION,
   sanitizeAudioMimeType,
   validateDailyReportInput,
 } from './dailyReport';
@@ -120,4 +123,61 @@ test('isReportAiPending and hasAnyPendingReportAi detect pending/processing repo
   );
 });
 
+test('buildReportSummaryPrompt and system instruction enforce omitting missing sections and redundant headers', () => {
+  assert.equal(
+    buildReportSummaryPrompt({ reportTitle: 'گزارش روزانه', transcript: '  ', notes: '' }),
+    ''
+  );
+
+  const prompt = buildReportSummaryPrompt({
+    reportTitle: 'پرونده تجاری ۱ مفخم ۹',
+    transcript: 'حضور در محل به عنوان کارشناس بازدید و ارجاع پرونده به کمیسیون.',
+  });
+
+  assert.match(prompt, /پرونده تجاری ۱ مفخم ۹/);
+  assert.match(prompt, /حضور در محل/);
+  assert.match(prompt, /خلاصه مدیریتی گزارش روزانه/);
+  assert.match(prompt, /موردی ذکر نشده است/);
+  assert.match(prompt, /اصلاً نیاور/);
+  assert.match(REPORT_SUMMARY_SYSTEM_INSTRUCTION, /خلاصه مدیریتی گزارش روزانه/);
+  assert.match(REPORT_SUMMARY_SYSTEM_INSTRUCTION, /مشکلی گزارش نشده است/);
+});
+
+test('cleanGeneratedReportSummary strips redundant headers, markdown tokens, and missing-data sections while keeping actual actions', () => {
+  const noisySummary = `**خلاصه مدیریتی گزارش روزانه**
+
+* **موضوع / پرونده:** پرونده تجاری ۱ مفخم ۹
+
+---
+
+* **کارهای انجام‌شده:**
+* حضور در محل به عنوان کارشناس بازدید.
+* اسکن، بارگذاری و اخذ امضای مستندات و عکس‌های بازدید.
+* ارجاع پرونده به مرحله کمیسیون و انجام اقدامات مربوطه.
+
+* **موارد خرید یا اجرا:**
+* موردی در گزارش ذکر نشده است (فرآیند اداری/پرونده).
+
+* **مشکلات احتمالی:**
+* مشکلی گزارش نشده است.
+
+* **پیگیری‌های مورد نیاز:**
+* ارسال پرونده به کمیسیون مرکزی جهت بررسی و اخذ رأی نهایی.`;
+
+  const cleaned = cleanGeneratedReportSummary(noisySummary);
+
+  assert.equal(cleaned.includes('خلاصه مدیریتی'), false);
+  assert.equal(cleaned.includes('**'), false);
+  assert.equal(cleaned.includes('---'), false);
+  assert.equal(cleaned.includes('موارد خرید یا اجرا'), false);
+  assert.equal(cleaned.includes('موردی در گزارش ذکر نشده'), false);
+  assert.equal(cleaned.includes('مشکلات احتمالی'), false);
+  assert.equal(cleaned.includes('مشکلی گزارش نشده'), false);
+
+  assert.match(cleaned, /پرونده تجاری ۱ مفخم ۹/);
+  assert.match(cleaned, /کارهای انجام‌شده:/);
+  assert.match(cleaned, /- حضور در محل به عنوان کارشناس بازدید\./);
+  assert.match(cleaned, /پیگیری‌های مورد نیاز:/);
+  assert.match(cleaned, /- ارسال پرونده به کمیسیون مرکزی جهت بررسی و اخذ رأی نهایی\./);
+});
 

@@ -300,4 +300,119 @@ export function hasAnyPendingReportAi(
   return reports.some((r) => isReportAiPending(r.transcriptionStatus));
 }
 
+export const REPORT_SUMMARY_SYSTEM_INSTRUCTION =
+  'دستیار خلاصه‌سازی گزارش‌های روزانه. خروجی را تماماً به زبان فارسی روان، دقیق، خلاصه و بدون ساخت اطلاعات اضافه بنویس. فقط اطلاعات و کارهایی را که واقعاً در گزارش ذکر شده است خلاصه کن. هرگز دربارهٔ بخش‌هایی که در گزارش به آن‌ها اشاره‌ای نشده است چیزی ننویس و از جملاتی مانند «موردی ذکر نشده است» یا «مشکلی گزارش نشده است» استفاده نکن. هرگز تیترهای تکراری مثل «خلاصه مدیریتی گزارش روزانه» یا «خلاصه گزارش» و نشانه‌گذاری Markdown مانند ** یا --- را در متن قرار نده.';
+
+export function buildReportSummaryPrompt(params: {
+  reportTitle: string;
+  transcript?: string;
+  notes?: string;
+}): string {
+  const parts: string[] = [];
+  if (params.transcript?.trim()) {
+    parts.push(`متن پیاده‌سازی صدای کاربر:\n${params.transcript.trim()}`);
+  }
+  if (params.notes?.trim()) {
+    parts.push(`یادداشت متنی کاربر:\n${params.notes.trim()}`);
+  }
+  if (parts.length === 0) return '';
+
+  const title = params.reportTitle?.trim() || DEFAULT_DAILY_REPORT_TITLE;
+
+  return `عنوان گزارش: ${title}
+
+${parts.join('\n\n')}
+
+فقط مطالب، کارهای انجام‌شده، خریدها، مشکلات یا پیگیری‌هایی را که واقعاً در گزارش بالا بیان شده است به‌صورت خلاصه، دقیق و مستقیم به زبان فارسی بنویس.
+قواعد الزامی:
+- تیترهای تکراری مانند «خلاصه مدیریتی گزارش روزانه» یا «خلاصه گزارش» را ننویس.
+- اگر دربارهٔ خرید، اجرا، مشکل یا پیگیری در گزارش صحبتی نشده، آن موضوع را اصلاً نیاور و هرگز ننویس «موردی ذکر نشده است» یا «مشکلی گزارش نشده است».
+- خروجی را به صورت متن ساده و در صورت نیاز با بولت‌های خط تیره (-) بنویس و از Markdown مانند **، # یا --- استفاده نکن.`;
+}
+
+const REDUNDANT_SUMMARY_HEADER_REGEX =
+  /^(?:[-•*]\s*)?(?:خلاصه[ٔ\u200c\s]+(?:مدیریتی\s+)?گزارش(?:\s+روزانه)?|خلاصه[ٔ\u200c\s]+مدیریتی)\s*[:：]?\s*$/;
+
+const MISSING_INFO_LINE_REGEX =
+  /(?:موردی\s+(?:در\s+گزارش\s+)?(?:ذکر|ثبت|گزارش|عنوان|بیان)\s+نشده|مشکلی\s+(?:در\s+گزارش\s+)?(?:ذکر|ثبت|گزارش|عنوان|مطرح|بیان)\s+نشده|مورد\s+خاصی\s+(?:ذکر|ثبت|گزارش)\s+نشده|اطلاعاتی\s+(?:در\s+این\s+(?:خصوص|مورد|باره)\s+)?(?:ذکر|ثبت|ارائه)\s+نشده|اقدام\s+یا\s+مشکلی\s+گزارش\s+نشده|موردی\s+گزارش\s+نشده)/;
+
+function isSectionHeaderOnlyLine(line: string): boolean {
+  const withoutBullet = line.replace(/^[-•*]\s+/, '').trim();
+  if (!withoutBullet.endsWith(':') && !withoutBullet.endsWith('：')) {
+    return false;
+  }
+  return withoutBullet.length <= 60;
+}
+
+export function cleanGeneratedReportSummary(rawSummary: string): string {
+  if (!rawSummary || typeof rawSummary !== 'string') return '';
+
+  const rawLines = rawSummary.split(/\r?\n/);
+  const cleanedLines: string[] = [];
+
+  for (const rawLine of rawLines) {
+    let line = rawLine
+      .replace(/\*\*/g, '')
+      .replace(/__/g, '')
+      .replace(/^\s*#{1,6}\s+/, '')
+      .trim();
+
+    if (!line) {
+      cleanedLines.push('');
+      continue;
+    }
+
+    // Drop Markdown horizontal rules (---, ***, ___)
+    if (/^[-_*]{3,}$/.test(line)) {
+      continue;
+    }
+
+    // Normalize leading "* " bullet to "- "
+    if (/^\*\s+/.test(line)) {
+      line = `- ${line.slice(1).trim()}`;
+    }
+
+    // Drop redundant summary header lines
+    if (REDUNDANT_SUMMARY_HEADER_REGEX.test(line)) {
+      continue;
+    }
+
+    // Drop lines stating that info/problems/purchases were not mentioned
+    if (MISSING_INFO_LINE_REGEX.test(line)) {
+      continue;
+    }
+
+    cleanedLines.push(line);
+  }
+
+  // Remove orphaned section headers (lines ending with ":" whose body was stripped)
+  const finalLines: string[] = [];
+  for (let i = 0; i < cleanedLines.length; i++) {
+    const current = cleanedLines[i];
+    if (!current) {
+      finalLines.push('');
+      continue;
+    }
+
+    if (isSectionHeaderOnlyLine(current)) {
+      let nextNonEmpty: string | null = null;
+      for (let j = i + 1; j < cleanedLines.length; j++) {
+        if (cleanedLines[j].trim()) {
+          nextNonEmpty = cleanedLines[j];
+          break;
+        }
+      }
+      if (!nextNonEmpty || isSectionHeaderOnlyLine(nextNonEmpty)) {
+        continue;
+      }
+    }
+
+    finalLines.push(current);
+  }
+
+  return finalLines
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
 
