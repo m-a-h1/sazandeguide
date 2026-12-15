@@ -1,22 +1,11 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import { NextRequest, NextResponse } from 'next/server';
+import { getActiveAiClient, isActiveAiConfigured } from '../../../../lib/aiClient';
 import { requireAuth } from '../../../../lib/serverAuth';
+import { stripMarkdownCodeFence } from '../../../../utils/aiConfig';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-function getGeminiClient() {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
 
 export async function POST(request: NextRequest) {
   const { response: authError } = await requireAuth(request, {
@@ -25,12 +14,14 @@ export async function POST(request: NextRequest) {
   if (authError) return authError;
 
   try {
-    const ai = getGeminiClient();
-    if (!ai) {
+    const active = await getActiveAiClient('analyzeProject');
+    if (!active) {
+      const status = await isActiveAiConfigured();
       return NextResponse.json(
         {
           error:
-            'کلید سرویس هوش مصنوعی تنظیم نشده است. لطفاً کلید را در تنظیمات محیطی اضافه کنید.',
+            status.missingMessage ||
+            'کلید سرویس هوش مصنوعی تنظیم نشده است. لطفاً کلید را در تنظیمات اضافه کنید.',
         },
         { status: 500 }
       );
@@ -102,8 +93,8 @@ ${
 
 لطفاً یک تحلیل مدیریتی دقیق، کاربردی و کوتاه دربارهٔ ساختار هزینه‌ها، ریسک‌های تورمی و پیشنهادهای کنترل هزینه ارائه بده.`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+    const response = await active.client.models.generateContent({
+      model: active.model,
       contents: prompt,
       config: {
         systemInstruction:
@@ -142,7 +133,7 @@ ${
       },
     });
 
-    const parsed = JSON.parse((response.text ?? '{}').trim());
+    const parsed = JSON.parse(stripMarkdownCodeFence(response.text ?? '{}') || '{}');
     return NextResponse.json(parsed);
   } catch (error) {
     console.error('Gemini analyze-project failed:', error);

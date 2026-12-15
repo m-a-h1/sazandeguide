@@ -10,6 +10,7 @@ import {
   enqueueReportTextSummary,
   recoverStaleProcessingReports,
 } from '../../../lib/reportAi';
+import { isActiveAiConfigured } from '../../../lib/aiClient';
 import { storeReportAudio } from '../../../lib/reportAudio';
 import { ProjectModel } from '../../../models/Project';
 import {
@@ -145,6 +146,8 @@ export async function POST(request: NextRequest) {
       projectName = proj?.name ?? '';
     }
 
+    const aiStatus = await isActiveAiConfigured();
+
     const hasAudio = Boolean(audioBuffer && detectedAudioMime);
     if (audioBuffer && detectedAudioMime) {
       const stored = await storeReportAudio({
@@ -159,10 +162,9 @@ export async function POST(request: NextRequest) {
       audioStorage = stored.audioStorage;
       audioKey = stored.audioKey;
 
-      if (!process.env.GEMINI_API_KEY?.trim()) {
+      if (!aiStatus.configured) {
         transcriptionStatus = 'failed';
-        transcriptionError =
-          'کلید سرویس هوش مصنوعی (GEMINI_API_KEY) در تنظیمات سرور وارد نشده است.';
+        transcriptionError = aiStatus.missingMessage;
       } else {
         transcriptionStatus = 'processing';
       }
@@ -205,7 +207,7 @@ export async function POST(request: NextRequest) {
     } else if (
       !hasAudio &&
       validation.data.notes.length >= 40 &&
-      process.env.GEMINI_API_KEY?.trim()
+      aiStatus.configured
     ) {
       enqueueReportTextSummary({
         builderId: auth.dbUserId,

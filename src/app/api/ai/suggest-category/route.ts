@@ -1,22 +1,11 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import { NextRequest, NextResponse } from 'next/server';
+import { getActiveAiClient, isActiveAiConfigured } from '../../../../lib/aiClient';
 import { requireAuth } from '../../../../lib/serverAuth';
+import { stripMarkdownCodeFence } from '../../../../utils/aiConfig';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-function getGeminiClient() {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
 
 export async function POST(request: NextRequest) {
   const { response: authError } = await requireAuth(request, {
@@ -25,10 +14,11 @@ export async function POST(request: NextRequest) {
   if (authError) return authError;
 
   try {
-    const ai = getGeminiClient();
-    if (!ai) {
+    const active = await getActiveAiClient('suggestCategory');
+    if (!active) {
+      const status = await isActiveAiConfigured();
       return NextResponse.json(
-        { error: 'کلید سرویس هوش مصنوعی تنظیم نشده است.' },
+        { error: status.missingMessage || 'کلید سرویس هوش مصنوعی تنظیم نشده است.' },
         { status: 500 }
       );
     }
@@ -59,8 +49,8 @@ ${formattedTree}
 
 دقیق‌ترین مسیر (دسته اصلی و زیردسته‌های تودرتو) مناسب این هزینه را از فهرست بالا به صورت آرایه categoryPath برگردان (اولین عنصر باید حتماً یکی از دسته‌های اصلی موجود باشد).`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.1-flash-lite',
+    const response = await active.client.models.generateContent({
+      model: active.model,
       contents: prompt,
       config: {
         systemInstruction:
@@ -81,7 +71,7 @@ ${formattedTree}
       },
     });
 
-    const parsed = JSON.parse((response.text ?? '{}').trim());
+    const parsed = JSON.parse(stripMarkdownCodeFence(response.text ?? '{}') || '{}');
     return NextResponse.json(parsed);
   } catch (error) {
     console.error('Gemini suggest-category failed:', error);

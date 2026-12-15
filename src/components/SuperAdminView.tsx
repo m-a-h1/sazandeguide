@@ -20,6 +20,7 @@ import { useAuth } from '../context/AuthContext';
 import { formatJalaliDisplay, gregorianToJalali } from '../utils/jalali';
 import { formatNumberFa } from '../utils/pricing';
 import { ConfirmModal } from './ConfirmModal';
+import { SuperAdminAiSettingsCard } from './SuperAdminAiSettingsCard';
 
 interface BuilderRecord {
   id: number;
@@ -365,6 +366,9 @@ export function SuperAdminView() {
             </div>
           </div>
         </section>
+
+        {/* AI Connection Management */}
+        <SuperAdminAiSettingsCard getAuthHeaders={getAuthHeaders} />
 
         {/* Builders List */}
         <section className="rounded-xl border border-slate-200 bg-white">

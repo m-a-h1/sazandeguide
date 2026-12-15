@@ -1,18 +1,17 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import {
   getDailyReportById,
   updateDailyReportRecord,
 } from '../db/reportsRepo';
 import type { DailyReport, ReportTranscriptionStatus } from '../types/app';
+import { stripMarkdownCodeFence } from '../utils/aiConfig';
 import {
   isReportAiPending,
   sanitizeAudioMimeType,
   type AllowedAudioMime,
 } from '../utils/dailyReport';
+import { getActiveAiClient, isActiveAiConfigured } from './aiClient';
 import { loadReportAudioBuffer } from './reportAudio';
-
-let cachedAi: GoogleGenAI | null | undefined;
-let cachedTranscribeAi: GoogleGenAI | null | undefined;
 
 const globalForReportJobs = globalThis as unknown as {
   __reportAiJobs?: Map<number, Promise<void>>;
@@ -29,40 +28,6 @@ export function isReportAiJobInFlight(reportId: number): boolean {
   return getInFlightJobs().has(reportId);
 }
 
-function getAiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
-  if (!cachedAi) {
-    cachedAi = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-  }
-  return cachedAi;
-}
-
-function getTranscribeAiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
-  if (!cachedTranscribeAi) {
-    // gemini-3.5-transcribe is served on v1beta (SDK >= 3.0 defaults to v1).
-    cachedTranscribeAi = new GoogleGenAI({
-      apiKey,
-      apiVersion: 'v1beta',
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-  }
-  return cachedTranscribeAi;
-}
-
 export interface ReportAiProcessingResult {
   status: ReportTranscriptionStatus;
   transcript: string;
@@ -75,10 +40,12 @@ export async function summarizePersianText(params: {
   transcript?: string;
   notes?: string;
 }): Promise<string> {
-  const ai = getAiClient();
-  if (!ai) {
+  const active = await getActiveAiClient('summarizeReport');
+  if (!active) {
+    const status = await isActiveAiConfigured();
     throw new Error(
-      'کلید سرویس هوش مصنوعی (GEMINI_API_KEY) در تنظیمات محیطی سرور تعریف نشده است.'
+      status.missingMessage ||
+        'کلید سرویس هوش مصنوعی در تنظیمات سرور تعریف نشده است.'
     );
   }
 
@@ -91,8 +58,8 @@ export async function summarizePersianText(params: {
   }
   if (parts.length === 0) return '';
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
+  const response = await active.client.models.generateContent({
+    model: active.model,
     contents: `عنوان گزارش: ${params.reportTitle || 'گزارش روزانه'}\n\n${parts.join('\n\n')}\n\nلطفاً یک خلاصهٔ مدیریتی دقیق، کوتاه و قابل فهم از کارهای انجام‌شده، موارد خرید یا اجرا، مشکلات احتمالی و پیگیری‌های مورد نیاز در این گزارش روزانه به زبان فارسی بنویس.`,
     config: {
       systemInstruction:
@@ -112,7 +79,7 @@ export async function summarizePersianText(params: {
     },
   });
 
-  const raw = (response.text ?? '').trim();
+  const raw = stripMarkdownCodeFence(response.text ?? '');
   if (!raw) return '';
   try {
     const parsed = JSON.parse(raw) as { summary?: string };
@@ -128,14 +95,16 @@ export async function transcribeAndSummarizeReportAudio(params: {
   reportTitle: string;
   notes?: string;
 }): Promise<ReportAiProcessingResult> {
-  const transcribeAi = getTranscribeAiClient();
-  if (!transcribeAi) {
+  const active = await getActiveAiClient('transcribeAudio');
+  if (!active) {
+    const status = await isActiveAiConfigured();
     return {
       status: 'failed',
       transcript: '',
       summary: '',
       error:
-        'کلید سرویس هوش مصنوعی (GEMINI_API_KEY) در تنظیمات سرور (Settings > Secrets) وارد نشده است.',
+        status.missingMessage ||
+        'کلید سرویس هوش مصنوعی در تنظیمات سرور وارد نشده است.',
     };
   }
 
@@ -148,8 +117,8 @@ export async function transcribeAndSummarizeReportAudio(params: {
       },
     };
 
-    const transcriptionResponse = await transcribeAi.models.generateContent({
-      model: 'gemini-3.5-transcribe',
+    const transcriptionResponse = await active.client.models.generateContent({
+      model: active.model,
       contents: {
         parts: [
           audioPart,
@@ -304,13 +273,15 @@ export function enqueueReportTextSummary(params: {
   reportTitle: string;
   notes: string;
 }): void {
-  if (!params.notes.trim() || !process.env.GEMINI_API_KEY?.trim()) return;
+  if (!params.notes.trim()) return;
   const jobs = getInFlightJobs();
   if (jobs.has(params.reportId)) return;
 
   const jobPromise = (async () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
     try {
+      const status = await isActiveAiConfigured();
+      if (!status.configured) return;
       const summary = await summarizePersianText({
         reportTitle: params.reportTitle,
         notes: params.notes,

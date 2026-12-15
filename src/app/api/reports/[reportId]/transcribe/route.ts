@@ -7,6 +7,7 @@ import {
   enqueueReportAudioProcessing,
   summarizePersianText,
 } from '../../../../../lib/reportAi';
+import { isActiveAiConfigured } from '../../../../../lib/aiClient';
 import {
   handleRouteError,
   parsePositiveIntId,
@@ -46,11 +47,13 @@ export async function POST(
     }
 
     if (existing.hasAudio) {
-      if (!process.env.GEMINI_API_KEY?.trim()) {
+      const aiStatus = await isActiveAiConfigured();
+      if (!aiStatus.configured) {
         return NextResponse.json(
           {
             error:
-              'کلید سرویس هوش مصنوعی (GEMINI_API_KEY) در تنظیمات سرور وارد نشده است.',
+              aiStatus.missingMessage ||
+              'کلید سرویس هوش مصنوعی در تنظیمات سرور وارد نشده است.',
           },
           { status: 500 }
         );
