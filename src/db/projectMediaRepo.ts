@@ -54,13 +54,12 @@ function serializeMedia(doc: ProjectMediaDoc): ProjectMediaItem {
   };
 }
 
-function buildMediaS3Path(builderName: string, projectId: number): string {
-  const clean = builderName
-    .trim()
-    .replace(/[/\\\u0000-\u001f\u007f]/g, '_')
-    .slice(0, 80);
-  const seg = !clean || clean === '.' || clean === '..' ? '_' : clean;
-  return `builders/${seg}/projects/${projectId}/media`;
+export function buildMediaS3Path(builderName: string, projectName: string): string {
+  const segment = (name: string) => {
+    const clean = name.trim().replace(/[/\\\u0000-\u001f\u007f]/g, '_').slice(0, 100);
+    return !clean || clean === '.' || clean === '..' ? '_' : clean;
+  };
+  return `builders/${segment(builderName)}/projects/${segment(projectName)}/media`;
 }
 
 function extractBuffer(rawData: unknown): Buffer | null {
@@ -209,7 +208,7 @@ export async function createProjectMediaFile(
     if (isS3Configured()) {
       const uploaded = await uploadBufferToS3({
         fileBuffer: input.buffer,
-        s3Path: buildMediaS3Path(input.builderName, projectId),
+        s3Path: buildMediaS3Path(input.builderName, owned.name),
         contentType: input.mimeType,
         extension: input.extension,
         filenamePrefix: `m${id}-`,
@@ -324,7 +323,7 @@ export async function updateProjectMediaItem(
       if (existing.storage === 's3' && isS3Configured()) {
         const uploaded = await uploadBufferToS3({
           fileBuffer: nextBuffer,
-          s3Path: buildMediaS3Path(input.builderName || 'builder', projectId),
+          s3Path: buildMediaS3Path(input.builderName || 'builder', owned.name),
           contentType: 'text/plain',
           extension: 'txt',
           filenamePrefix: `m${existing.id}-`,

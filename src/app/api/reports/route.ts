@@ -11,6 +11,7 @@ import {
   recoverStaleProcessingReports,
 } from '../../../lib/reportAi';
 import { storeReportAudio } from '../../../lib/reportAudio';
+import { ProjectModel } from '../../../models/Project';
 import {
   handleRouteError,
   requireAuth,
@@ -135,15 +136,25 @@ export async function POST(request: NextRequest) {
     let transcriptionStatus: ReportTranscriptionStatus = 'none';
     let transcriptionError = '';
 
+    let projectName = '';
+    if (validation.data.projectId) {
+      const proj = await ProjectModel.findOne(
+        { id: validation.data.projectId, userId: auth.dbUserId },
+        { name: 1 }
+      ).lean();
+      projectName = proj?.name ?? '';
+    }
+
     const hasAudio = Boolean(audioBuffer && detectedAudioMime);
     if (audioBuffer && detectedAudioMime) {
       const stored = await storeReportAudio({
         reportId,
         builderId: auth.dbUserId,
-        builderName: `builder-${auth.dbUserId}`,
+        builderName: auth.displayName || auth.username || `builder-${auth.dbUserId}`,
         authorKey,
         buffer: audioBuffer,
         mimeType: detectedAudioMime,
+        projectName: projectName || undefined,
       });
       audioStorage = stored.audioStorage;
       audioKey = stored.audioKey;

@@ -6,12 +6,17 @@ import type { AllowedAudioMime } from '../utils/dailyReport';
 
 const MAX_DB_FALLBACK_AUDIO_BYTES = 12 * 1024 * 1024; // Safe under MongoDB 16MB BSON limit
 
-function buildReportAudioPath(builderName: string, authorKey: string): string {
+export function buildReportAudioPath(builderName: string, projectName?: string): string {
   const cleanSegment = (raw: string) => {
     const cleaned = raw.trim().replace(/[/\\\u0000-\u001f\u007f]/g, '_').slice(0, 80);
     return !cleaned || cleaned === '.' || cleaned === '..' ? '_' : cleaned;
   };
-  return `builders/${cleanSegment(builderName)}/reports/${cleanSegment(authorKey)}`;
+  const cleanBuilder = cleanSegment(builderName);
+  const cleanProj = projectName ? cleanSegment(projectName) : '';
+  if (cleanProj) {
+    return `builders/${cleanBuilder}/projects/${cleanProj}/reports`;
+  }
+  return `builders/${cleanBuilder}/reports`;
 }
 
 export async function storeReportAudio(params: {
@@ -21,6 +26,7 @@ export async function storeReportAudio(params: {
   authorKey: string;
   buffer: Buffer;
   mimeType: AllowedAudioMime;
+  projectName?: string;
 }): Promise<{
   audioStorage: 's3' | 'db';
   audioKey: string;
@@ -28,7 +34,7 @@ export async function storeReportAudio(params: {
   if (isS3Configured()) {
     const uploaded = await uploadFileToS3(
       params.buffer,
-      buildReportAudioPath(params.builderName, params.authorKey),
+      buildReportAudioPath(params.builderName, params.projectName),
       params.mimeType,
       `r${params.reportId}-`
     );

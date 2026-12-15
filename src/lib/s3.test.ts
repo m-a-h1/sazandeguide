@@ -7,6 +7,8 @@ import {
   isKeyOwnedByProject,
   isTreasuryKeyOwnedByBuilder,
 } from './projectImages';
+import { buildMediaS3Path } from '../db/projectMediaRepo';
+import { buildReportAudioPath } from './reportAudio';
 
 test('detectImageMimeFromMagicBytes identifies JPEG, PNG, WebP and rejects HTML/SVG/text', () => {
   const jpeg = new Uint8Array([
@@ -82,6 +84,21 @@ test('isTreasuryKeyOwnedByBuilder enforces builder scoping and safe paths', () =
   assert.equal(
     isTreasuryKeyOwnedByBuilder(7, 'builders/../treasury/u7-12345-abcd.jpg'),
     false
+  );
+});
+
+test('buildMediaS3Path and buildReportAudioPath structure paths under builder and project name correctly', () => {
+  assert.equal(
+    buildMediaS3Path('سازنده پیشتاز', 'پروژه شماره یک'),
+    'builders/سازنده پیشتاز/projects/پروژه شماره یک/media'
+  );
+  assert.equal(
+    buildReportAudioPath('سازنده پیشتاز', 'پروژه شماره یک'),
+    'builders/سازنده پیشتاز/projects/پروژه شماره یک/reports'
+  );
+  assert.equal(
+    buildReportAudioPath('سازنده پیشتاز'),
+    'builders/سازنده پیشتاز/reports'
   );
 });
 
