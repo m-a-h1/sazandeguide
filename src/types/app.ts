@@ -214,6 +214,7 @@ export type AppSection =
   | 'categories'
   | 'media'
   | 'projects'
+  | 'properties'
   | 'reports'
   | 'admin_reports'
   | 'team';
@@ -513,3 +514,59 @@ export interface ReportAuthorSummary {
   totalCount: number;
   latestReportDateJalali: string;
 }
+
+export type PropertyAssetType =
+  | 'land'
+  | 'building'
+  | 'unit'
+  | 'commercial'
+  | 'gold'
+  | 'dollar'
+  | 'other';
+
+export interface PropertyAsset {
+  id: number;
+  builderId: number;
+  type: PropertyAssetType;
+  title: string;
+  estimatedTotalValue: number;
+  purchaseValue: number | null;
+  areaSqm: number | null;
+  usefulAreaSqm: number | null;
+  weightGrams: number | null;
+  karat: number | null;
+  coinCount: number | null;
+  currencyAmount: number | null;
+  quantity: number | null;
+  unitLabel: string;
+  unitPrice: number | null;
+  floorsOrUnitNo: string;
+  documentStatus: string;
+  locationOrHolder: string;
+  acquisitionDateJalali: string;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PropertyPortfolioBreakdownItem {
+  type: PropertyAssetType;
+  label: string;
+  count: number;
+  totalValue: number;
+  sharePercent: number;
+  totalAreaSqm: number;
+  totalWeightGrams: number;
+  totalCurrencyAmount: number;
+}
+
+export interface PropertyPortfolioSummary {
+  totalValue: number;
+  totalPurchaseValue: number;
+  totalCount: number;
+  totalRealEstateSqm: number;
+  totalGoldGrams: number;
+  totalDollarAmount: number;
+  breakdownByType: PropertyPortfolioBreakdownItem[];
+}
+

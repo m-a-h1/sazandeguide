@@ -54,6 +54,12 @@ export const SECTION_DEFINITIONS: SectionDefinition[] = [
     description: 'ایجاد، ویرایش مشخصات فنی/مالی و مدیریت پروژه‌های مجموعه',
   },
   {
+    id: 'properties',
+    label: 'املاک و دارایی‌ها',
+    description: 'ثبت محرمانه زمین، ساختمان، واحد، ملک تجاری، طلا، دلار و گزارش ارزش کل (مخصوص ادمین)',
+    adminOnly: true,
+  },
+  {
     id: 'reports',
     label: 'گزارش روزانه',
     description: 'ثبت گزارش کار روزانه با متن یا ضبط صدا، پیاده‌سازی و خلاصه‌سازی هوشمند',
@@ -346,3 +352,56 @@ export function validateTeamUserInput(
     },
   };
 }
+
+export function validatePasswordChangeInput(raw: Record<string, unknown>): {
+  valid: boolean;
+  data?: {
+    currentPassword: string;
+    newPassword: string;
+  };
+  error?: string;
+} {
+  const currentPassword =
+    typeof raw.currentPassword === 'string' ? raw.currentPassword : '';
+  const newPassword =
+    typeof raw.newPassword === 'string' ? raw.newPassword : '';
+  const confirmPassword =
+    typeof raw.confirmPassword === 'string' ? raw.confirmPassword : undefined;
+
+  if (!currentPassword) {
+    return {
+      valid: false,
+      error: 'لطفاً رمز عبور فعلی خود را وارد کنید.',
+    };
+  }
+
+  if (newPassword.length < 6 || newPassword.length > 128) {
+    return {
+      valid: false,
+      error: 'رمز عبور جدید باید بین ۶ تا ۱۲۸ کاراکتر باشد.',
+    };
+  }
+
+  if (confirmPassword !== undefined && newPassword !== confirmPassword) {
+    return {
+      valid: false,
+      error: 'رمز عبور جدید و تکرار آن یکسان نیستند.',
+    };
+  }
+
+  if (newPassword === currentPassword) {
+    return {
+      valid: false,
+      error: 'رمز عبور جدید باید با رمز عبور فعلی متفاوت باشد.',
+    };
+  }
+
+  return {
+    valid: true,
+    data: {
+      currentPassword,
+      newPassword,
+    },
+  };
+}
+

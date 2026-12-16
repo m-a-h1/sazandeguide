@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import {
+  Briefcase,
   Building2,
   ClipboardCheck,
   ClipboardList,
@@ -10,6 +11,7 @@ import {
   FolderOpen,
   GitCompare,
   HardDrive,
+  KeyRound,
   Landmark,
   LayoutDashboard,
   LogOut,
@@ -46,6 +48,8 @@ import { DetailedExpenseModal } from './components/DetailedExpenseModal';
 import { ExcelImportModal } from './components/ExcelImportModal';
 import { NewVersionModal } from './components/NewVersionModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { ChangePasswordModal } from './components/ChangePasswordModal';
+import { PropertiesView } from './components/PropertiesView';
 
 const NAV_ITEMS: Array<{
   id: AppSection;
@@ -61,6 +65,7 @@ const NAV_ITEMS: Array<{
   { id: 'categories', label: 'دسته‌بندی هزینه‌ها', icon: FolderKanban },
   { id: 'media', label: 'فایل‌ها و رسانه', icon: FolderOpen },
   { id: 'projects', label: 'مدیریت پروژه‌ها', icon: Building2 },
+  { id: 'properties', label: 'املاک و دارایی‌ها', icon: Briefcase },
   { id: 'reports', label: 'گزارش روزانه', icon: Mic },
   { id: 'admin_reports', label: 'گزارش‌های کاربران', icon: ClipboardCheck },
   { id: 'team', label: 'کاربران و نقش‌ها', icon: UserCog },
@@ -114,6 +119,7 @@ function MainWorkspaceShell() {
   const [counterpartyModalNonce, setCounterpartyModalNonce] = useState(0);
   const [teamUserModalNonce, setTeamUserModalNonce] = useState(0);
   const [mediaUploadNonce, setMediaUploadNonce] = useState(0);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
 
   const visibleNavItems = NAV_ITEMS.filter((item) =>
     allowedSections.includes(item.id)
@@ -201,7 +207,10 @@ function MainWorkspaceShell() {
         </div>
 
         {/* Navigation Links */}
-        <nav aria-label="منوی اصلی" className="flex-1 space-y-0.5 p-2">
+        <nav
+          aria-label="منوی اصلی"
+          className="flex-1 min-h-0 overflow-y-auto space-y-0.5 p-2"
+        >
           {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = section === item.id;
@@ -280,20 +289,36 @@ function MainWorkspaceShell() {
                   ({user.username})
                 </div>
               </div>
-              <button
-                type="button"
-                disabled={loggingOut}
-                onClick={async () => {
-                  if (loggingOut) return;
-                  setLoggingOut(true);
-                  await logout();
-                  window.location.replace('/');
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap shrink-0"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                {loggingOut ? 'در حال خروج...' : 'خروج'}
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {user.isWorkspaceAdmin && user.actorType === 'builder_admin' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPasswordModalOpen(true);
+                      setMobileMenuOpen(false);
+                    }}
+                    title="تغییر رمز عبور ادمین"
+                    aria-label="تغییر رمز عبور ادمین"
+                    className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-slate-50 shrink-0"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={loggingOut}
+                  onClick={async () => {
+                    if (loggingOut) return;
+                    setLoggingOut(true);
+                    await logout();
+                    window.location.replace('/');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap shrink-0"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  {loggingOut ? 'در حال خروج...' : 'خروج'}
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -322,11 +347,13 @@ function MainWorkspaceShell() {
                       ? 'گزارش کار روزانه'
                       : section === 'admin_reports'
                         ? 'بررسی گزارش‌های کاربران'
-                        : section === 'media'
-                          ? `${activeProject ? `${activeProject.name} — ` : ''}فایل‌ها و رسانه`
-                          : activeProject
-                            ? activeProject.name
-                            : 'سامانه برآورد ساخت'}
+                        : section === 'properties'
+                          ? 'املاک و دارایی‌ها (محرمانه)'
+                          : section === 'media'
+                            ? `${activeProject ? `${activeProject.name} — ` : ''}فایل‌ها و رسانه`
+                            : activeProject
+                              ? activeProject.name
+                              : 'سامانه برآورد ساخت'}
             </div>
           </div>
 
@@ -380,7 +407,9 @@ function MainWorkspaceShell() {
                 <Upload className="h-4 w-4" />
                 آپلود فایل
               </button>
-            ) : section === 'reports' || section === 'admin_reports' ? null : (section === 'detailed' || !allowedSections.includes('expenses')) &&
+            ) : section === 'reports' ||
+              section === 'admin_reports' ||
+              section === 'properties' ? null : (section === 'detailed' || !allowedSections.includes('expenses')) &&
               allowedSections.includes('detailed') ? (
               <button
                 type="button"
@@ -566,6 +595,9 @@ function MainWorkspaceShell() {
                 />
               )}
 
+              {section === 'properties' &&
+                allowedSections.includes('properties') && <PropertiesView />}
+
               {section === 'reports' && allowedSections.includes('reports') && (
                 <UserReportsView />
               )}
@@ -659,6 +691,13 @@ function MainWorkspaceShell() {
       <NewVersionModal
         open={newVersionModalOpen}
         onClose={() => setNewVersionModalOpen(false)}
+      />
+
+      <ChangePasswordModal
+        open={passwordModalOpen}
+        username={user?.username}
+        displayName={user?.displayName}
+        onClose={() => setPasswordModalOpen(false)}
       />
     </div>
   );

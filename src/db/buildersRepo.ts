@@ -16,6 +16,8 @@ import { DailyReportModel } from '../models/DailyReport';
 import { DailyReportAudioModel } from '../models/DailyReportAudio';
 import { TreasuryCheckModel } from '../models/TreasuryCheck';
 import { TreasuryInvoiceModel } from '../models/TreasuryInvoice';
+import { PropertyAssetModel } from '../models/PropertyAsset';
+import { PropertyVaultConfigModel } from '../models/PropertyVaultConfig';
 import { deleteAllMediaForBuilder } from './projectMediaRepo';
 
 export interface PublicBuilderSummary {
@@ -163,6 +165,8 @@ export async function deleteBuilderAccount(
     CounterpartyCategoryModel.deleteMany({ userId: builderId }),
     TreasuryCheckModel.deleteMany({ userId: builderId }),
     TreasuryInvoiceModel.deleteMany({ userId: builderId }),
+    PropertyAssetModel.deleteMany({ builderId }),
+    PropertyVaultConfigModel.deleteMany({ builderId }),
     deleteAllMediaForBuilder(builderId),
   ];
 
@@ -227,3 +231,39 @@ export async function getActiveBuilderById(
   ).lean();
   return builder ? serializeBuilder(builder, 0) : null;
 }
+
+export async function changeBuilderPassword(params: {
+  builderId: number;
+  currentPassword: string;
+  newPassword: string;
+}): Promise<
+  | { ok: true }
+  | { ok: false; reason: 'not_found' | 'invalid_current' }
+> {
+  await connectToDatabase();
+
+  const builder = await BuilderModel.findOne({
+    id: params.builderId,
+    isActive: { $ne: false },
+  }).lean();
+  if (!builder) {
+    return { ok: false, reason: 'not_found' };
+  }
+
+  const matches = await verifyPassword(
+    params.currentPassword,
+    builder.passwordHash
+  );
+  if (!matches) {
+    return { ok: false, reason: 'invalid_current' };
+  }
+
+  const nextHash = await hashPassword(params.newPassword);
+  await BuilderModel.updateOne(
+    { id: params.builderId },
+    { $set: { passwordHash: nextHash } }
+  );
+
+  return { ok: true };
+}
+

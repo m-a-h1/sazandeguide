@@ -7,6 +7,7 @@ import {
   hasAnySectionAccess,
   resolveEffectiveSections,
   sanitizeAllowedSections,
+  validatePasswordChangeInput,
   validateRoleInput,
   validateTeamUserInput,
 } from './rbac';
@@ -133,4 +134,45 @@ test('validateRoleInput and validateTeamUserInput enforce required fields, passw
     'detailed',
     'categories',
   ]);
+});
+
+test('validatePasswordChangeInput enforces current password, length, confirmation, and inequality', () => {
+  const missingCurrent = validatePasswordChangeInput({
+    currentPassword: '',
+    newPassword: 'newsecret1',
+    confirmPassword: 'newsecret1',
+  });
+  assert.equal(missingCurrent.valid, false);
+
+  const tooShort = validatePasswordChangeInput({
+    currentPassword: 'oldsecret',
+    newPassword: '123',
+    confirmPassword: '123',
+  });
+  assert.equal(tooShort.valid, false);
+
+  const mismatch = validatePasswordChangeInput({
+    currentPassword: 'oldsecret',
+    newPassword: 'newsecret1',
+    confirmPassword: 'newsecret2',
+  });
+  assert.equal(mismatch.valid, false);
+
+  const sameAsOld = validatePasswordChangeInput({
+    currentPassword: 'oldsecret',
+    newPassword: 'oldsecret',
+    confirmPassword: 'oldsecret',
+  });
+  assert.equal(sameAsOld.valid, false);
+
+  const valid = validatePasswordChangeInput({
+    currentPassword: 'oldsecret',
+    newPassword: 'newsecret1',
+    confirmPassword: 'newsecret1',
+  });
+  assert.equal(valid.valid, true);
+  assert.deepEqual(valid.data, {
+    currentPassword: 'oldsecret',
+    newPassword: 'newsecret1',
+  });
 });

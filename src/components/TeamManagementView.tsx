@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  KeyRound,
   Pencil,
   Plus,
   Search,
@@ -18,6 +19,7 @@ import { useWorkspace } from '../context/WorkspaceContext';
 import type { AppSection, TeamRole, TeamUser } from '../types/app';
 import { formatNumberFa } from '../utils/pricing';
 import { getSectionLabel, ROLE_PRESET_TEMPLATES } from '../utils/rbac';
+import { ChangePasswordModal } from './ChangePasswordModal';
 import { TeamRoleModal } from './TeamRoleModal';
 import { TeamUserModal } from './TeamUserModal';
 
@@ -58,6 +60,7 @@ export function TeamManagementView({
     allowedSections: AppSection[];
   } | null>(null);
   const [confirmDeleteRoleId, setConfirmDeleteRoleId] = useState<number | null>(null);
+  const [adminPasswordModalOpen, setAdminPasswordModalOpen] = useState(false);
 
   useEffect(() => {
     if (externalUserModalNonce > 0) {
@@ -211,8 +214,20 @@ export function TeamManagementView({
           <div className="mt-2 truncate text-base font-bold text-slate-900">
             {user?.displayName || 'مدیر مجموعه'}
           </div>
-          <div className="mt-1 truncate text-xs text-emerald-800">
-            دسترسی کامل به تمام پنل ({user?.username})
+          <div className="mt-1 flex items-center justify-between gap-2">
+            <span className="truncate text-xs text-emerald-800">
+              دسترسی کامل ({user?.username})
+            </span>
+            {user?.actorType === 'builder_admin' && (
+              <button
+                type="button"
+                onClick={() => setAdminPasswordModalOpen(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap shrink-0"
+              >
+                <KeyRound className="h-3 w-3" />
+                تغییر رمز عبور
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -642,6 +657,13 @@ export function TeamManagementView({
           const created = await createTeamUser(payload);
           return Boolean(created);
         }}
+      />
+
+      <ChangePasswordModal
+        open={adminPasswordModalOpen}
+        username={user?.username}
+        displayName={user?.displayName}
+        onClose={() => setAdminPasswordModalOpen(false)}
       />
     </div>
   );
