@@ -585,9 +585,9 @@ export function UserReportsView() {
           role="dialog"
           aria-modal="true"
           aria-label="ویرایش گزارش روزانه"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+          className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/45 p-4 sm:p-6 flex items-start sm:items-center justify-center"
         >
-          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-5 shadow-xl">
+          <div className="my-auto w-full max-w-lg max-h-[calc(100vh-2rem)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 shadow-xl">
             <h3 className="text-sm font-bold text-slate-900">
               ویرایش گزارش روزانه
             </h3>

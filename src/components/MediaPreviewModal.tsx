@@ -34,6 +34,10 @@ interface MediaPreviewModalProps {
     item: ProjectMediaItem,
     nextContent: string
   ) => Promise<boolean>;
+  buildFileUrl?: (item: ProjectMediaItem) => string;
+  authHeaders?: Record<string, string>;
+  canEdit?: boolean;
+  showShareButton?: boolean;
 }
 
 interface ParsedSheetData {
@@ -51,6 +55,10 @@ export function MediaPreviewModal({
   onShare,
   onEditMetadata,
   onSaveTextContent,
+  buildFileUrl,
+  authHeaders,
+  canEdit = true,
+  showShareButton = true,
 }: MediaPreviewModalProps) {
   const [loadingContent, setLoadingContent] = useState(false);
   const [contentError, setContentError] = useState<string | null>(null);
@@ -67,7 +75,9 @@ export function MediaPreviewModal({
   const [savingText, setSavingText] = useState(false);
 
   const fileUrl = item
-    ? `/api/projects/${item.projectId}/media/${item.id}/file`
+    ? buildFileUrl
+      ? buildFileUrl(item)
+      : `/api/projects/${item.projectId}/media/${item.id}/file`
     : '';
 
   const currentIdx = useMemo(() => {
@@ -92,7 +102,12 @@ export function MediaPreviewModal({
       if (item.fileCategory === 'spreadsheet') {
         setLoadingContent(true);
         try {
-          const res = await fetch(fileUrl, { signal: controller.signal });
+          const res = await fetch(fileUrl, {
+            credentials: 'include',
+            cache: 'no-store',
+            headers: authHeaders,
+            signal: controller.signal,
+          });
           if (!res.ok) {
             throw new Error('خطا در بارگذاری فایل اکسل برای پیش‌نمایش.');
           }
@@ -134,7 +149,12 @@ export function MediaPreviewModal({
       } else if (item.extension === 'txt') {
         setLoadingContent(true);
         try {
-          const res = await fetch(fileUrl, { signal: controller.signal });
+          const res = await fetch(fileUrl, {
+            credentials: 'include',
+            cache: 'no-store',
+            headers: authHeaders,
+            signal: controller.signal,
+          });
           if (!res.ok) {
             throw new Error('خطا در بارگذاری محتوای متنی فایل.');
           }
@@ -159,7 +179,7 @@ export function MediaPreviewModal({
 
     void loadStructuredContent();
     return () => controller.abort();
-  }, [open, item, fileUrl]);
+  }, [open, item, fileUrl, authHeaders]);
 
   useEffect(() => {
     if (!open || !item) return;
@@ -211,7 +231,7 @@ export function MediaPreviewModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-2 sm:p-4"
+      className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-950/75 p-2 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="media-preview-title"
@@ -252,22 +272,26 @@ export function MediaPreviewModal({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => onEditMetadata(item)}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              <Edit3 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">ویرایش</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onShare(item)}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              <Share2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">اشتراک‌گذاری</span>
-            </button>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => onEditMetadata(item)}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">ویرایش</span>
+              </button>
+            )}
+            {showShareButton && (
+              <button
+                type="button"
+                onClick={() => onShare(item)}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">اشتراک‌گذاری</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onDownload(item)}
@@ -421,41 +445,42 @@ export function MediaPreviewModal({
                   <FileText className="h-4 w-4 text-sky-700" />
                   <span>محتوای فایل متنی ({item.fileName})</span>
                 </div>
-                {editingText ? (
-                  <div className="flex items-center gap-2">
+                {canEdit &&
+                  (editingText ? (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDraftText(textContent);
+                          setEditingText(false);
+                        }}
+                        className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        انصراف
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingText}
+                        onClick={handleSaveText}
+                        className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        {savingText ? 'در حال ذخیره...' : 'ذخیره تغییرات'}
+                      </button>
+                    </div>
+                  ) : (
                     <button
                       type="button"
                       onClick={() => {
                         setDraftText(textContent);
-                        setEditingText(false);
+                        setEditingText(true);
                       }}
-                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
-                      انصراف
+                      <Edit3 className="h-3.5 w-3.5" />
+                      ویرایش متن
                     </button>
-                    <button
-                      type="button"
-                      disabled={savingText}
-                      onClick={handleSaveText}
-                      className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
-                    >
-                      <Save className="h-3.5 w-3.5" />
-                      {savingText ? 'در حال ذخیره...' : 'ذخیره تغییرات'}
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDraftText(textContent);
-                      setEditingText(true);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    <Edit3 className="h-3.5 w-3.5" />
-                    ویرایش متن
-                  </button>
-                )}
+                  ))}
               </div>
 
               {editingText ? (
@@ -504,14 +529,16 @@ export function MediaPreviewModal({
                   <Download className="h-4 w-4" />
                   دانلود فایل
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onShare(item)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  <Share2 className="h-4 w-4" />
-                  اشتراک‌گذاری
-                </button>
+                {showShareButton && (
+                  <button
+                    type="button"
+                    onClick={() => onShare(item)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Share2 className="h-4 w-4" />
+                    اشتراک‌گذاری
+                  </button>
+                )}
               </div>
             </div>
           )}

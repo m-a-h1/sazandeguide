@@ -19,12 +19,18 @@ import {
   Mic,
   Plus,
   ReceiptText,
+  Share2,
   ShieldAlert,
+  Sliders,
   Upload,
   UserCog,
   X,
 } from 'lucide-react';
 import { AuthProvider, useAuth, type AuthUser } from './context/AuthContext';
+import {
+  SharedFoldersProvider,
+  useSharedFolders,
+} from './context/SharedFoldersContext';
 import { WorkspaceProvider, useWorkspace } from './context/WorkspaceContext';
 import type { AppSection, ExpenseItem, Project } from './types/app';
 import { isDetailedExpense } from './utils/detailedExpense';
@@ -42,6 +48,8 @@ import { TeamManagementView } from './components/TeamManagementView';
 import { UserReportsView } from './components/UserReportsView';
 import { AdminReportsView } from './components/AdminReportsView';
 import { MediaView } from './components/MediaView';
+import { SharedFoldersView } from './components/SharedFoldersView';
+import { SharedFolderWindowHost } from './components/SharedFolderWindow';
 import { ProjectFormModal } from './components/ProjectFormModal';
 import { ManualExpenseModal } from './components/ManualExpenseModal';
 import { DetailedExpenseModal } from './components/DetailedExpenseModal';
@@ -50,6 +58,7 @@ import { NewVersionModal } from './components/NewVersionModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { PropertiesView } from './components/PropertiesView';
+import { SettingsView } from './components/SettingsView';
 
 const NAV_ITEMS: Array<{
   id: AppSection;
@@ -64,15 +73,18 @@ const NAV_ITEMS: Array<{
   { id: 'versions', label: 'نسخه‌های قیمت‌گذاری', icon: GitCompare },
   { id: 'categories', label: 'دسته‌بندی هزینه‌ها', icon: FolderKanban },
   { id: 'media', label: 'فایل‌ها و رسانه', icon: FolderOpen },
+  { id: 'shared_folders', label: 'پوشه‌های اشتراکی', icon: Share2 },
   { id: 'projects', label: 'مدیریت پروژه‌ها', icon: Building2 },
   { id: 'properties', label: 'املاک و دارایی‌ها', icon: Briefcase },
   { id: 'reports', label: 'گزارش روزانه', icon: Mic },
   { id: 'admin_reports', label: 'گزارش‌های کاربران', icon: ClipboardCheck },
   { id: 'team', label: 'کاربران و نقش‌ها', icon: UserCog },
+  { id: 'settings', label: 'تنظیمات نمایش و فونت', icon: Sliders },
 ];
 
 function MainWorkspaceShell() {
   const { user, authError, logout, clearAuthError } = useAuth();
+  const { sharedWithMe } = useSharedFolders();
   const [loggingOut, setLoggingOut] = useState(false);
   const {
     projects,
@@ -121,19 +133,49 @@ function MainWorkspaceShell() {
   const [mediaUploadNonce, setMediaUploadNonce] = useState(0);
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
 
+  const canAccessSharedFolders =
+    allowedSections.includes('shared_folders') ||
+    allowedSections.includes('media');
+
   const visibleNavItems = NAV_ITEMS.filter((item) =>
-    allowedSections.includes(item.id)
+    item.id === 'shared_folders'
+      ? canAccessSharedFolders
+      : allowedSections.includes(item.id)
   );
 
   useEffect(() => {
-    const landing = getDefaultLandingSection(allowedSections, section);
+    const landing = getDefaultLandingSection(
+      canAccessSharedFolders && !allowedSections.includes('shared_folders')
+        ? [...allowedSections, 'shared_folders']
+        : allowedSections,
+      section
+    );
     if (landing && landing !== section) {
       setSection(landing);
     }
-  }, [allowedSections, section]);
+  }, [allowedSections, canAccessSharedFolders, section]);
+
+  useEffect(() => {
+    if (!user) return;
+    try {
+      const stored = localStorage.getItem(`builder_app_font_scale_${user.username}`);
+      if (stored) {
+        const parsed = parseFloat(stored);
+        if (Number.isFinite(parsed) && parsed >= 0.8 && parsed <= 1.5) {
+          document.documentElement.style.fontSize = `${parsed * 16}px`;
+        }
+      }
+    } catch {}
+  }, [user]);
 
   const handleNavClick = (target: AppSection) => {
-    if (!allowedSections.includes(target)) return;
+    if (
+      target === 'shared_folders'
+        ? !canAccessSharedFolders
+        : !allowedSections.includes(target)
+    ) {
+      return;
+    }
     setSection(target);
     setMobileMenuOpen(false);
   };
@@ -217,7 +259,9 @@ function MainWorkspaceShell() {
             const badgeCount =
               item.id === 'admin_reports' && unreadReportsCount > 0
                 ? unreadReportsCount
-                : 0;
+                : item.id === 'shared_folders' && sharedWithMe.length > 0
+                  ? sharedWithMe.length
+                  : 0;
             return (
               <button
                 key={item.id}
@@ -235,11 +279,17 @@ function MainWorkspaceShell() {
                 </span>
                 {badgeCount > 0 && (
                   <span
-                    aria-label={`${toPersianDigits(badgeCount)} گزارش خوانده‌نشده`}
+                    aria-label={
+                      item.id === 'shared_folders'
+                        ? `${toPersianDigits(badgeCount)} پوشه اشتراکی دریافت‌شده`
+                        : `${toPersianDigits(badgeCount)} گزارش خوانده‌نشده`
+                    }
                     className={`inline-flex min-w-5 items-center justify-center rounded px-1.5 py-0.5 text-[11px] font-bold tabular-nums shrink-0 ${
                       active
                         ? 'bg-amber-400 text-slate-950'
-                        : 'bg-red-600 text-white'
+                        : item.id === 'shared_folders'
+                          ? 'bg-sky-600 text-white'
+                          : 'bg-red-600 text-white'
                     }`}
                   >
                     {toPersianDigits(badgeCount)}
@@ -349,11 +399,13 @@ function MainWorkspaceShell() {
                         ? 'بررسی گزارش‌های کاربران'
                         : section === 'properties'
                           ? 'املاک و دارایی‌ها (محرمانه)'
-                          : section === 'media'
-                            ? `${activeProject ? `${activeProject.name} — ` : ''}فایل‌ها و رسانه`
-                            : activeProject
-                              ? activeProject.name
-                              : 'سامانه برآورد ساخت'}
+                          : section === 'shared_folders'
+                            ? 'پوشه‌های اشتراکی و همگام‌سازی زنده'
+                            : section === 'media'
+                              ? `${activeProject ? `${activeProject.name} — ` : ''}فایل‌ها و رسانه`
+                              : activeProject
+                                ? activeProject.name
+                                : 'سامانه برآورد ساخت'}
             </div>
           </div>
 
@@ -409,7 +461,8 @@ function MainWorkspaceShell() {
               </button>
             ) : section === 'reports' ||
               section === 'admin_reports' ||
-              section === 'properties' ? null : (section === 'detailed' || !allowedSections.includes('expenses')) &&
+              section === 'properties' ||
+              section === 'shared_folders' ? null : (section === 'detailed' || !allowedSections.includes('expenses')) &&
               allowedSections.includes('detailed') ? (
               <button
                 type="button"
@@ -570,6 +623,10 @@ function MainWorkspaceShell() {
                 <MediaView externalUploadNonce={mediaUploadNonce} />
               )}
 
+              {section === 'shared_folders' && canAccessSharedFolders && (
+                <SharedFoldersView />
+              )}
+
               {section === 'projects' && allowedSections.includes('projects') && (
                 <ProjectsView
                   onOpenNewProject={() => {
@@ -611,6 +668,8 @@ function MainWorkspaceShell() {
                   externalUserModalNonce={teamUserModalNonce}
                 />
               )}
+
+              {section === 'settings' && <SettingsView />}
             </>
           )}
         </main>
@@ -699,6 +758,8 @@ function MainWorkspaceShell() {
         displayName={user?.displayName}
         onClose={() => setPasswordModalOpen(false)}
       />
+
+      <SharedFolderWindowHost />
     </div>
   );
 }
@@ -733,9 +794,11 @@ function BuilderDashboardGate() {
   }
 
   return (
-    <WorkspaceProvider>
-      <MainWorkspaceShell />
-    </WorkspaceProvider>
+    <SharedFoldersProvider>
+      <WorkspaceProvider>
+        <MainWorkspaceShell />
+      </WorkspaceProvider>
+    </SharedFoldersProvider>
   );
 }
 

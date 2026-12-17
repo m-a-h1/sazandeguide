@@ -168,6 +168,7 @@ export async function deleteBuilderAccount(
     PropertyAssetModel.deleteMany({ builderId }),
     PropertyVaultConfigModel.deleteMany({ builderId }),
     deleteAllMediaForBuilder(builderId),
+    import('./sharedFoldersRepo').then((m) => m.cleanupSharedFoldersForBuilder(builderId)),
   ];
 
   if (projectIds.length > 0) {

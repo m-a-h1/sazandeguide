@@ -347,7 +347,7 @@ export const PDF_SAMPLE_EXPENSES: SeedExpenseSpec[] = [
     categoryName: "مواد و مصالح",
     subcategory: "سفت‌کاری",
     dateJalali: "1405/07/27",
-    title: "سیمان، گچ، پودر سنگ و ...",
+    title: "سیمان، گچ و خاک، گچ سفید، سیمان سفید و پودر سنگ",
     baseAmount: 10930600000,
   },
   { categoryName: "مواد و مصالح", subcategory: "سفت‌کاری", dateJalali: "1405/07/27", title: "ماسه و گراویه", baseAmount: 1248787738 },

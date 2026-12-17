@@ -77,18 +77,32 @@ export function getExpenseCategoryPath(
   expense: Pick<ExpenseItem, 'categoryName' | 'subcategory' | 'categoryPath'>
 ): string[] {
   const root = cleanCategorySegment(expense.categoryName);
+  const subParts = splitLegacySubcategoryPath(expense.subcategory ?? '');
   if (Array.isArray(expense.categoryPath) && expense.categoryPath.length > 0) {
     const cleaned = normalizeCategoryPath(expense.categoryPath);
-    if (cleaned.length > 0) {
+    if (cleaned.length > 1) {
       if (root && cleaned[0] !== root) {
         return [root, ...cleaned.slice(1)];
       }
       return cleaned;
     }
+    if (cleaned.length === 1) {
+      const resolvedRoot = root || cleaned[0];
+      return subParts.length > 0 ? [resolvedRoot, ...subParts] : [resolvedRoot];
+    }
   }
-  const subParts = splitLegacySubcategoryPath(expense.subcategory ?? '');
   if (!root) return subParts;
   return [root, ...subParts];
+}
+
+export function formatExpenseCategoryWithSubcategories(
+  expense: Pick<ExpenseItem, 'categoryName' | 'subcategory' | 'categoryPath'>
+): string {
+  const path = getExpenseCategoryPath(expense);
+  const root = path[0] || cleanCategorySegment(expense.categoryName);
+  if (!root) return '';
+  if (path.length <= 1) return root;
+  return `${root} (${formatCategoryPathDisplay(path.slice(1))})`;
 }
 
 export function normalizeCategoryNodes(

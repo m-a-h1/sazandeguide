@@ -56,7 +56,7 @@ const ExpenseSchema = new Schema<ExpenseDoc>(
     subcategory: { type: String, default: '' },
     categoryPath: { type: [String], default: [] },
     dateJalali: { type: String, required: true },
-    title: { type: String, required: true },
+    title: { type: String, default: '' },
     baseAmount: { type: Number, required: true },
     overridePercent: { type: Number, default: null },
     source: { type: String, default: 'دستی' },

@@ -26,7 +26,7 @@ export interface PricingVersionDoc {
 const VersionItemSnapshotSchema = new Schema<VersionItemSnapshot>(
   {
     expenseId: { type: Number, required: true },
-    title: { type: String, required: true },
+    title: { type: String, default: '' },
     categoryName: { type: String, required: true },
     subcategory: { type: String, default: '' },
     categoryPath: { type: [String], default: [] },

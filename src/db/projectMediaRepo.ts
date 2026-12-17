@@ -6,6 +6,7 @@ import {
   uploadBufferToS3,
 } from '../lib/s3';
 import { getNextSequence } from '../models/Counter';
+import { notifyProjectMediaChanged } from '../lib/sharedFolderSyncNotifier';
 import { ProjectModel } from '../models/Project';
 import {
   ProjectMediaModel,
@@ -126,6 +127,7 @@ export async function createProjectFolder(
     description: string;
     dateJalali: string;
     uploadedByName: string;
+    actorKey?: string;
   }
 ): Promise<{ item?: ProjectMediaItem; error?: string } | null> {
   try {
@@ -161,6 +163,16 @@ export async function createProjectFolder(
       uploadedByName: input.uploadedByName,
     });
 
+    await notifyProjectMediaChanged({
+      projectId,
+      builderId: userId,
+      affectedItemIds: [id],
+      affectedParentFolderIds: [input.parentFolderId],
+      reason: 'folder_created',
+      actorName: input.uploadedByName,
+      actorKey: input.actorKey ?? `builder:${userId}`,
+    });
+
     return { item: serializeMedia(created.toObject()) };
   } catch (error) {
     throw sanitizeDbError('createProjectFolder', error);
@@ -182,6 +194,7 @@ export async function createProjectMediaFile(
     buffer: Buffer;
     builderName: string;
     uploadedByName: string;
+    actorKey?: string;
   }
 ): Promise<{ item?: ProjectMediaItem; error?: string } | null> {
   try {
@@ -247,6 +260,16 @@ export async function createProjectMediaFile(
         uploadedByName: input.uploadedByName,
       });
 
+      await notifyProjectMediaChanged({
+        projectId,
+        builderId: userId,
+        affectedItemIds: [id],
+        affectedParentFolderIds: [input.parentFolderId],
+        reason: 'file_created',
+        actorName: input.uploadedByName,
+        actorKey: input.actorKey ?? `builder:${userId}`,
+      });
+
       return { item: serializeMedia(created.toObject()) };
     } catch (createErr) {
       if (storage === 's3' && s3Key) {
@@ -272,6 +295,8 @@ export async function updateProjectMediaItem(
     parentFolderId?: number | null;
     textContent?: string;
     builderName?: string;
+    actorName?: string;
+    actorKey?: string;
   }
 ): Promise<{ item?: ProjectMediaItem; error?: string } | null> {
   try {
@@ -360,6 +385,27 @@ export async function updateProjectMediaItem(
       { returnDocument: 'after' }
     ).lean();
 
+    if (updated) {
+      await notifyProjectMediaChanged({
+        projectId,
+        builderId: userId,
+        affectedItemIds: [mediaId],
+        affectedParentFolderIds: [
+          existing.parentFolderId ?? null,
+          updated.parentFolderId ?? null,
+        ],
+        renamedFolder:
+          existing.kind === 'folder' &&
+          typeof updates.name === 'string' &&
+          updates.name !== existing.name
+            ? { id: existing.id, name: updates.name }
+            : null,
+        reason: 'item_updated',
+        actorName: input.actorName || input.builderName || 'کاربر',
+        actorKey: input.actorKey ?? `builder:${userId}`,
+      });
+    }
+
     return updated ? { item: serializeMedia(updated) } : null;
   } catch (error) {
     throw sanitizeDbError('updateProjectMediaItem', error);
@@ -369,7 +415,8 @@ export async function updateProjectMediaItem(
 export async function deleteProjectMediaItems(
   userId: number,
   projectId: number,
-  targetIds: number[]
+  targetIds: number[],
+  actor?: { actorName?: string; actorKey?: string }
 ): Promise<{ deletedIds: number[] } | null> {
   try {
     await connectToDatabase();
@@ -406,6 +453,17 @@ export async function deleteProjectMediaItems(
     if (s3Keys.length > 0 && isS3Configured()) {
       await removeManyFilesFromS3(s3Keys).catch((err) => {
         console.error('Failed to delete project media from S3:', err);
+      });
+    }
+
+    if (subtreeIds.length > 0) {
+      await notifyProjectMediaChanged({
+        projectId,
+        builderId: userId,
+        deletedIds: subtreeIds,
+        reason: 'items_deleted',
+        actorName: actor?.actorName || 'کاربر',
+        actorKey: actor?.actorKey ?? `builder:${userId}`,
       });
     }
 

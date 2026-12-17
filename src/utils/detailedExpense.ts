@@ -1,4 +1,5 @@
 import type {
+  CategoryItem,
   ExpenseImageAttachment,
   ExpenseItem,
   ExpenseTag,
@@ -6,6 +7,14 @@ import type {
   ProjectCurrency,
   WeightUnit,
 } from '../types/app';
+import {
+  buildCategoryOrderMaps,
+  compareExpensesByCategory,
+  compareExpensesByDate,
+  sortExpensesByMode,
+  type ExpenseSortMode,
+} from './expenseSorting';
+import { formatExpenseCategoryWithSubcategories } from './categoryTree';
 import { compareJalaliDates } from './jalali';
 import {
   computeEstimatedAmount,
@@ -774,11 +783,20 @@ export interface DetailedTagGroup {
 export function groupDetailedExpensesByTag(
   expenses: ExpenseItem[],
   tags: ExpenseTag[],
-  currency: ProjectCurrency
+  currency: ProjectCurrency,
+  options?: {
+    sortBy?: ExpenseSortMode;
+    categories?: CategoryItem[];
+  }
 ): {
   tagGroups: DetailedTagGroup[];
   untaggedItems: ExpenseItem[];
 } {
+  const sortBy = options?.sortBy;
+  const orderMaps =
+    sortBy === 'category'
+      ? buildCategoryOrderMaps(options?.categories ?? [])
+      : null;
   const tagsById = new Map<number, ExpenseTag>();
   for (const tag of tags) {
     tagsById.set(tag.id, tag);
@@ -820,12 +838,15 @@ export function groupDetailedExpensesByTag(
     const categories = new Set<string>();
     let latestDateJalali = items[0]?.dateJalali ?? '';
 
-    const sortedItems = [...items].sort((a, b) => b.id - a.id);
+    const sortedItems = sortBy
+      ? sortExpensesByMode(items, sortBy, options?.categories ?? [])
+      : [...items].sort((a, b) => b.id - a.id);
 
     for (const item of sortedItems) {
       totalBaseAmount += item.baseAmount;
       photoCount += Array.isArray(item.images) ? item.images.length : 0;
-      if (item.categoryName) categories.add(item.categoryName);
+      const fullCatLabel = formatExpenseCategoryWithSubcategories(item);
+      if (fullCatLabel) categories.add(fullCatLabel);
       if (
         item.dateJalali &&
         (!latestDateJalali ||
@@ -903,8 +924,33 @@ export function groupDetailedExpensesByTag(
     });
   }
 
-  tagGroups.sort((a, b) => b.totalAdjustedAmount - a.totalAdjustedAmount);
-  untaggedItems.sort((a, b) => b.id - a.id);
+  if (sortBy === 'category' && orderMaps) {
+    tagGroups.sort((a, b) => {
+      if (a.items[0] && b.items[0]) {
+        const cmp = compareExpensesByCategory(a.items[0], b.items[0], orderMaps);
+        if (cmp !== 0) return cmp;
+      }
+      return b.totalBaseAmount - a.totalBaseAmount;
+    });
+  } else if (sortBy === 'date') {
+    tagGroups.sort((a, b) => {
+      const dateCmp = compareJalaliDates(
+        b.latestDateJalali ?? '',
+        a.latestDateJalali ?? ''
+      );
+      if (dateCmp !== 0) return dateCmp;
+      if (a.items[0] && b.items[0]) {
+        return compareExpensesByDate(a.items[0], b.items[0]);
+      }
+      return b.totalBaseAmount - a.totalBaseAmount;
+    });
+  } else {
+    tagGroups.sort((a, b) => b.totalAdjustedAmount - a.totalAdjustedAmount);
+  }
 
-  return { tagGroups, untaggedItems };
+  const finalUntagged = sortBy
+    ? sortExpensesByMode(untaggedItems, sortBy, options?.categories ?? [])
+    : [...untaggedItems].sort((a, b) => b.id - a.id);
+
+  return { tagGroups, untaggedItems: finalUntagged };
 }

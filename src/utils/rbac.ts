@@ -49,6 +49,11 @@ export const SECTION_DEFINITIONS: SectionDefinition[] = [
     description: 'مدیریت فایل‌ها، تصاویر، PDF، اکسل و پوشه‌های مستندات پروژه',
   },
   {
+    id: 'shared_folders',
+    label: 'پوشه‌های اشتراکی',
+    description: 'مشاهده، اشتراک‌گذاری و مدیریت هم‌زمان و زندهٔ پوشه‌های اشتراکی در پنجره فایل',
+  },
+  {
     id: 'projects',
     label: 'مدیریت پروژه‌ها',
     description: 'ایجاد، ویرایش مشخصات فنی/مالی و مدیریت پروژه‌های مجموعه',
@@ -75,6 +80,11 @@ export const SECTION_DEFINITIONS: SectionDefinition[] = [
     label: 'مدیریت کاربران و نقش‌ها',
     description: 'تعریف نقش‌های شغلی و ایجاد حساب کاربری برای اعضای تیم (مخصوص ادمین)',
     adminOnly: true,
+  },
+  {
+    id: 'settings',
+    label: 'تنظیمات نمایش و فونت',
+    description: 'تغییر اندازه فونت و مقیاس نمایشی اختصاصی برای هر کاربر و دستگاه',
   },
 ];
 
@@ -106,17 +116,17 @@ export const ROLE_PRESET_TEMPLATES: RolePresetTemplate[] = [
   },
   {
     name: 'سرپرست کارگاه',
-    description: 'ثبت هزینه‌های جزئی روزانه، فایل‌ها و مستندات پروژه، گزارش کار روزانه و دسته‌بندی‌ها',
-    allowedSections: ['detailed', 'categories', 'media', 'reports'],
+    description: 'ثبت هزینه‌های جزئی روزانه، فایل‌ها و مستندات پروژه، پوشه‌های اشتراکی، گزارش کار روزانه و دسته‌بندی‌ها',
+    allowedSections: ['detailed', 'categories', 'media', 'shared_folders', 'reports'],
   },
   {
     name: 'مهندس دفتر فنی و برآورد',
-    description: 'مدیریت اقلام جزئی، نرخ‌های تعدیل، نسخه‌های قیمت‌گذاری، فایل‌های پروژه و گزارش روزانه',
-    allowedSections: ['dashboard', 'detailed', 'expenses', 'versions', 'categories', 'media', 'reports'],
+    description: 'مدیریت اقلام جزئی، نرخ‌های تعدیل، نسخه‌های قیمت‌گذاری، فایل‌ها و پوشه‌های اشتراکی',
+    allowedSections: ['dashboard', 'detailed', 'expenses', 'versions', 'categories', 'media', 'shared_folders', 'reports'],
   },
   {
     name: 'مدیر پروژه',
-    description: 'دسترسی عملیاتی کامل به پروژه‌ها، فایل‌ها، طرف‌حساب‌ها، خزانه‌داری و گزارش روزانه (به‌جز مدیریت کاربران)',
+    description: 'دسترسی عملیاتی کامل به پروژه‌ها، فایل‌ها، پوشه‌های اشتراکی، طرف‌حساب‌ها، خزانه‌داری و گزارش روزانه (به‌جز مدیریت کاربران)',
     allowedSections: [
       'dashboard',
       'detailed',
@@ -126,6 +136,7 @@ export const ROLE_PRESET_TEMPLATES: RolePresetTemplate[] = [
       'versions',
       'categories',
       'media',
+      'shared_folders',
       'projects',
       'reports',
     ],

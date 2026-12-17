@@ -416,6 +416,9 @@ export async function deleteTeamUser(
   if (deleted.deletedCount === 0) {
     throw new TeamNotFoundError('کاربر مورد نظر یافت نشد.');
   }
+  await import('./sharedFoldersRepo').then((m) =>
+    m.cleanupSharedFoldersForTeamUser(teamUserId)
+  );
 }
 
 export async function authenticateTeamUser(

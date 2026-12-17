@@ -67,12 +67,6 @@ export async function PATCH(
           : null;
     }
     if (typeof body.title === 'string') {
-      if (!body.title.trim()) {
-        return NextResponse.json(
-          { error: 'نام هزینه الزامی است.' },
-          { status: 400 }
-        );
-      }
       updates.title = body.title.trim();
     }
     if (typeof body.dateJalali === 'string') {

@@ -48,6 +48,11 @@ import {
   formatCategoryPathDisplay,
   getExpenseCategoryPath,
 } from '../utils/categoryTree';
+import {
+  hasDistinctExpenseTitle,
+  sortExpensesByMode,
+  type ExpenseSortMode,
+} from '../utils/expenseSorting';
 import { createDetailedExpensesExportWorkbook } from '../utils/excelParser';
 import { ConfirmModal } from './ConfirmModal';
 import { ImageLightboxModal } from './ImageLightboxModal';
@@ -80,6 +85,7 @@ export function DetailedExpensesView({
     'detailed'
   );
   const [viewMode, setViewMode] = useState<'grouped' | 'flat'>('grouped');
+  const [sortBy, setSortBy] = useState<ExpenseSortMode>('category');
   const [expandedTagIds, setExpandedTagIds] = useState<Record<number, boolean>>({});
   const [tagManagerOpen, setTagManagerOpen] = useState(false);
 
@@ -111,10 +117,12 @@ export function DetailedExpensesView({
 
   const detailedExpenses = useMemo(
     () =>
-      projectExpenses
-        .filter((e) => isDetailedExpense(e))
-        .sort((a, b) => b.id - a.id),
-    [projectExpenses]
+      sortExpensesByMode(
+        projectExpenses.filter((e) => isDetailedExpense(e)),
+        sortBy,
+        projectCategories
+      ),
+    [projectExpenses, sortBy, projectCategories]
   );
 
   const categorySummary = useMemo(
@@ -208,19 +216,16 @@ export function DetailedExpensesView({
     dateTo,
   ]);
 
-  const groupedByTag = useMemo(() => {
-    const grouped = groupDetailedExpensesByTag(
-      filteredItems,
-      projectTags,
-      activeProject?.currency ?? 'تعیین‌نشده'
-    );
-    return {
-      ...grouped,
-      tagGroups: [...grouped.tagGroups].sort(
-        (a, b) => b.totalBaseAmount - a.totalBaseAmount
+  const groupedByTag = useMemo(
+    () =>
+      groupDetailedExpensesByTag(
+        filteredItems,
+        projectTags,
+        activeProject?.currency ?? 'تعیین‌نشده',
+        { sortBy, categories: projectCategories }
       ),
-    };
-  }, [filteredItems, projectTags, activeProject?.currency]);
+    [filteredItems, projectTags, activeProject?.currency, sortBy, projectCategories]
+  );
 
   const filteredTotalAmount = useMemo(
     () => filteredItems.reduce((sum, item) => sum + item.baseAmount, 0),
@@ -317,6 +322,15 @@ export function DetailedExpensesView({
 
   const renderExpenseRow = (item: ExpenseItem, indented: boolean) => {
     const imgs = Array.isArray(item.images) ? item.images : [];
+    const path = getExpenseCategoryPath(item);
+    const hasDistinctTitle = hasDistinctExpenseTitle(
+      item.title,
+      item.categoryName,
+      path[0]
+    );
+    const displayLabel = hasDistinctTitle
+      ? item.title.trim()
+      : path[0] || item.categoryName;
 
     return (
       <tr
@@ -328,14 +342,39 @@ export function DetailedExpensesView({
         }`}
       >
         <td
-          className={`max-w-[300px] py-3 ${
+          className={`min-w-[340px] py-4 ${
             indented
               ? 'pr-9 pl-4 border-r-2 border-r-sky-700'
               : 'px-4'
           }`}
         >
-          <div className="font-semibold text-slate-900">{item.title}</div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 tabular-nums">
+          {/* Full categories first */}
+          <div className="font-bold text-slate-900 text-sm whitespace-normal break-words leading-6">
+            {path[0] || item.categoryName}
+            {path.length > 1 && (
+              <span className="font-medium text-slate-600 mr-1.5 text-xs whitespace-normal break-words">
+                ({formatCategoryPathDisplay(path.slice(1))})
+              </span>
+            )}
+          </div>
+
+          {/* Description directly underneath category */}
+          {item.description && (
+            <p className="mt-2 text-xs leading-5 text-slate-600 bg-slate-50/80 rounded-lg p-2.5 border border-slate-200/60">
+              {item.description}
+            </p>
+          )}
+
+          {/* Metadata: distinct name (if present, before date), date, tag */}
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-500 tabular-nums">
+            {hasDistinctTitle && (
+              <>
+                <span className="font-semibold text-slate-800">
+                  {item.title}
+                </span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
             <span>{formatJalaliDisplay(item.dateJalali)}</span>
             {!indented && item.tagName && (
               <>
@@ -346,30 +385,9 @@ export function DetailedExpensesView({
               </>
             )}
           </div>
-          {item.description && (
-            <p className="mt-1 line-clamp-2 text-[11px] leading-5 text-slate-600">
-              {item.description}
-            </p>
-          )}
         </td>
 
-        <td className="px-3 py-3 text-slate-700">
-          {(() => {
-            const path = getExpenseCategoryPath(item);
-            return (
-              <>
-                <div className="font-medium text-slate-800">{path[0] || item.categoryName}</div>
-                {path.length > 1 && (
-                  <div className="mt-0.5 text-[11px] text-slate-500">
-                    {formatCategoryPathDisplay(path.slice(1))}
-                  </div>
-                )}
-              </>
-            );
-          })()}
-        </td>
-
-        <td className="px-3 py-3 tabular-nums">
+        <td className="px-3 py-4 tabular-nums">
           <div className="font-semibold text-slate-900">
             {formatDetailedQuantity(item)}
           </div>
@@ -414,13 +432,13 @@ export function DetailedExpensesView({
                     setLightboxState({
                       images: imgs,
                       index: idx,
-                      title: item.title,
+                      title: displayLabel,
                       dateJalali: item.dateJalali,
                       categoryName: item.categoryName,
                       amount: item.baseAmount,
                     })
                   }
-                  aria-label={`مشاهده تصویر ${formatNumberFa(idx + 1)} از ${item.title}`}
+                  aria-label={`مشاهده تصویر ${formatNumberFa(idx + 1)} از ${displayLabel}`}
                   className="h-9 w-9 overflow-hidden rounded-md border border-slate-200 bg-slate-100 hover:border-sky-600 shrink-0"
                 >
                   {failedThumbKeys[img.key] ? (
@@ -451,7 +469,7 @@ export function DetailedExpensesView({
                     setLightboxState({
                       images: imgs,
                       index: 3,
-                      title: item.title,
+                      title: displayLabel,
                       dateJalali: item.dateJalali,
                       categoryName: item.categoryName,
                       amount: item.baseAmount,
@@ -471,7 +489,7 @@ export function DetailedExpensesView({
             <button
               type="button"
               onClick={() => onOpenDetailedEdit(item)}
-              aria-label={`ویرایش هزینه جزئی ${item.title}`}
+              aria-label={`ویرایش هزینه جزئی ${displayLabel}`}
               className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
             >
               <Edit3 className="h-3.5 w-3.5" />
@@ -479,7 +497,7 @@ export function DetailedExpensesView({
             <button
               type="button"
               onClick={() => setExpenseToDelete(item)}
-              aria-label={`حذف هزینه جزئی ${item.title}`}
+              aria-label={`حذف هزینه جزئی ${displayLabel}`}
               className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700"
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -676,7 +694,7 @@ export function DetailedExpensesView({
                 >
                   <div className="w-full">
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="truncate text-xs font-bold text-slate-900">
+                      <span className="text-right whitespace-normal break-words text-xs font-bold text-slate-900 leading-5">
                         {cat.categoryName}
                       </span>
                       <span className="text-xs font-bold text-sky-900 tabular-nums shrink-0">
@@ -782,6 +800,31 @@ export function DetailedExpensesView({
                 }`}
               >
                 نمایش فهرست ساده
+              </button>
+            </div>
+
+            <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+              <button
+                type="button"
+                onClick={() => setSortBy('category')}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  sortBy === 'category'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                مرتب‌سازی: دسته‌بندی
+              </button>
+              <button
+                type="button"
+                onClick={() => setSortBy('date')}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  sortBy === 'date'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                مرتب‌سازی: تاریخ
               </button>
             </div>
 
@@ -1008,11 +1051,8 @@ export function DetailedExpensesView({
             <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
               <tr>
                 <th className="px-4 py-3 font-semibold">
-                  {viewMode === 'grouped'
-                    ? 'برچسب / عنوان، تاریخ و توضیحات'
-                    : 'عنوان، تاریخ و توضیحات'}
+                  دسته‌بندی، عنوان و توضیحات
                 </th>
-                <th className="px-3 py-3 font-semibold">دسته‌بندی</th>
                 <th className="px-3 py-3 font-semibold">واحد و مقدار</th>
                 <th className="px-3 py-3 font-semibold">قیمت واحد</th>
                 <th className="px-3 py-3 font-semibold">مبلغ کل</th>
@@ -1031,7 +1071,7 @@ export function DetailedExpensesView({
                     return (
                       <React.Fragment key={`tag-group-${group.tagId}`}>
                         <tr className="bg-white transition-colors hover:bg-slate-50 align-top">
-                          <td className="max-w-[320px] px-4 py-3.5">
+                          <td className="min-w-[340px] px-4 py-3.5">
                             <button
                               type="button"
                               aria-expanded={isExpanded}
@@ -1049,7 +1089,15 @@ export function DetailedExpensesView({
                                 <span>{group.tagName}</span>
                               </span>
                             </button>
-                            <div className="mt-1 pr-6 text-[11px] text-slate-500 tabular-nums">
+                            <div className="mt-1 pr-6 text-[11px] text-slate-500 tabular-nums whitespace-normal break-words leading-5">
+                              {group.categoriesLabel && group.categoriesLabel !== '—' && (
+                                <>
+                                  <span className="font-semibold text-slate-700 whitespace-normal break-words">
+                                    {group.categoriesLabel}
+                                  </span>
+                                  {' · '}
+                                </>
+                              )}
                               {formatNumberFa(group.entryCount)} ردیف ثبت‌شده
                               {group.latestDateJalali && (
                                 <>
@@ -1059,10 +1107,6 @@ export function DetailedExpensesView({
                                 </>
                               )}
                             </div>
-                          </td>
-
-                          <td className="px-3 py-3.5 text-slate-700 font-medium">
-                            {group.categoriesLabel}
                           </td>
 
                           <td className="px-3 py-3.5 font-semibold text-slate-900 tabular-nums">
@@ -1129,7 +1173,7 @@ export function DetailedExpensesView({
                     groupedByTag.tagGroups.length > 0 && (
                       <tr className="bg-slate-50">
                         <td
-                          colSpan={7}
+                          colSpan={6}
                           className="px-4 py-2 text-[11px] font-bold text-slate-600 tabular-nums"
                         >
                           ردیف‌های بدون برچسب (
@@ -1159,7 +1203,14 @@ export function DetailedExpensesView({
         title="تأیید حذف هزینهٔ جزئی"
         description={
           expenseToDelete
-            ? `آیا از حذف «${expenseToDelete.title}» و تصاویر پیوست آن مطمئن هستید؟ مبلغ این ردیف از گزارش کلی پروژه نیز کسر خواهد شد.`
+            ? `آیا از حذف «${
+                hasDistinctExpenseTitle(
+                  expenseToDelete.title,
+                  expenseToDelete.categoryName
+                )
+                  ? expenseToDelete.title
+                  : expenseToDelete.categoryName
+              }» و تصاویر پیوست آن مطمئن هستید؟ مبلغ این ردیف از گزارش کلی پروژه نیز کسر خواهد شد.`
             : ''
         }
         confirmLabel="حذف هزینه"

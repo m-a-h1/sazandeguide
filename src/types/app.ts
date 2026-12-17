@@ -213,11 +213,13 @@ export type AppSection =
   | 'versions'
   | 'categories'
   | 'media'
+  | 'shared_folders'
   | 'projects'
   | 'properties'
   | 'reports'
   | 'admin_reports'
-  | 'team';
+  | 'team'
+  | 'settings';
 
 export type MediaItemKind = 'folder' | 'file';
 
@@ -569,4 +571,93 @@ export interface PropertyPortfolioSummary {
   totalDollarAmount: number;
   breakdownByType: PropertyPortfolioBreakdownItem[];
 }
+
+export type SharedFolderPermission = 'edit' | 'view';
+
+export interface SharedFolderRecipient {
+  actorType: 'builder_admin' | 'team_user';
+  actorId: number;
+  builderId: number;
+  displayName: string;
+  username: string;
+  permission: SharedFolderPermission;
+  addedAt: string;
+}
+
+export interface WorkspaceShareCandidate {
+  actorType: 'builder_admin' | 'team_user';
+  actorId: number;
+  builderId: number;
+  displayName: string;
+  username: string;
+  roleName: string;
+}
+
+export interface SharedFolderSummary {
+  id: number;
+  ownerBuilderId: number;
+  sourceProjectId: number;
+  sourceProjectName: string;
+  sourceFolderId: number;
+  title: string;
+  description: string;
+  dateJalali: string;
+  createdByActorType: 'builder_admin' | 'team_user';
+  createdByActorId: number;
+  createdByName: string;
+  createdByUsername: string;
+  shares: SharedFolderRecipient[];
+  syncVersion: number;
+  itemCount: number;
+  totalBytes: number;
+  myPermission: 'owner' | SharedFolderPermission;
+  isOwner: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MediaClipboardItem {
+  sourceKind: 'project' | 'shared';
+  sourceProjectId: number;
+  sourceShareId: number | null;
+  itemId: number;
+  kind: MediaItemKind;
+  name: string;
+  fileCategory: MediaFileCategory;
+  extension: string;
+  sizeBytes: number;
+}
+
+export type SharedFolderRealtimeEvent =
+  | {
+      type: 'shared_folder:sync';
+      shareId: number;
+      sourceProjectId: number;
+      sourceFolderId: number;
+      syncVersion: number;
+      reason: string;
+      actorName: string;
+      actorKey: string;
+      timestamp: string;
+    }
+  | {
+      type: 'shared_list:updated';
+      shareId: number;
+      sourceProjectId: number;
+      sourceFolderId: number;
+      ownerBuilderId: number;
+      recipientKeys: string[];
+      reason: string;
+      timestamp: string;
+    }
+  | {
+      type: 'project_media:sync';
+      projectId: number;
+      builderId: number;
+      reason: string;
+      actorName: string;
+      actorKey: string;
+      timestamp: string;
+    };
+
 

@@ -130,11 +130,6 @@ export function ManualExpenseModal({
       return;
     }
 
-    if (!title.trim()) {
-      setError('نام هزینه الزامی است.');
-      return;
-    }
-
     const parsedAmount = parseStrictNumericInput(baseAmountRaw);
     if (parsedAmount === null || parsedAmount < 0) {
       setError('مبلغ پایه باید عددی معتبر و غیرمنفی باشد.');
@@ -165,12 +160,12 @@ export function ManualExpenseModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/50 p-4 sm:p-6 flex items-start sm:items-center justify-center"
       role="dialog"
       aria-modal="true"
       aria-labelledby="manual-expense-title"
     >
-      <div className="my-8 w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+      <div className="my-auto w-full max-w-lg max-h-[calc(100vh-2rem)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 pb-4">
           <h2 id="manual-expense-title" className="text-lg font-bold text-slate-900">
             {initialExpense ? 'ویرایش ردیف هزینه' : 'ثبت دستی هزینهٔ جدید'}
@@ -229,7 +224,7 @@ export function ManualExpenseModal({
                 htmlFor="exp-title"
                 className="block text-sm font-medium text-slate-700"
               >
-                ۴. نام هزینه <span className="text-red-600">*</span>
+                ۴. نام هزینه <span className="text-xs font-normal text-slate-400">(اختیاری)</span>
               </label>
               <button
                 type="button"

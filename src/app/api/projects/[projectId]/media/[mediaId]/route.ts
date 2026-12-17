@@ -9,6 +9,7 @@ import {
   requireAuth,
 } from '../../../../../../lib/serverAuth';
 import { parseJalaliDate } from '../../../../../../utils/jalali';
+import { buildActorKey } from '../../../../../../utils/sharedFolders';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -42,8 +43,12 @@ export async function PATCH(
       parentFolderId?: number | null;
       textContent?: string;
       builderName?: string;
+      actorName?: string;
+      actorKey?: string;
     } = {
       builderName: auth.displayName || auth.username,
+      actorName: auth.displayName || auth.username,
+      actorKey: buildActorKey(auth.actorType, auth.actorId),
     };
 
     if (body.name !== undefined) {
@@ -135,7 +140,10 @@ export async function DELETE(
       return NextResponse.json({ error: 'شناسهٔ پروژه یا فایل نامعتبر است.' }, { status: 400 });
     }
 
-    const res = await deleteProjectMediaItems(auth.dbUserId, projectId, [mediaId]);
+    const res = await deleteProjectMediaItems(auth.dbUserId, projectId, [mediaId], {
+      actorName: auth.displayName || auth.username,
+      actorKey: buildActorKey(auth.actorType, auth.actorId),
+    });
     if (!res) {
       return NextResponse.json({ error: 'پروژه یافت نشد.' }, { status: 404 });
     }

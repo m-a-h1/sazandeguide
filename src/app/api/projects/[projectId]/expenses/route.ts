@@ -94,7 +94,7 @@ export async function POST(
         typeof raw?.dateJalali === 'string' ? raw.dateJalali : '';
       const dateCheck = parseJalaliDate(dateRaw);
 
-      if (!categoryName || !title || !dateCheck.valid) {
+      if (!categoryName || !dateCheck.valid) {
         return NextResponse.json(
           { error: 'اطلاعات یکی از ردیف‌های هزینه نامعتبر یا ناقص است.' },
           { status: 400 }

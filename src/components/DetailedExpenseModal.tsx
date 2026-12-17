@@ -513,10 +513,7 @@ export function DetailedExpenseModal({
     e.preventDefault();
     setError(null);
 
-    if (!title.trim()) {
-      setError('عنوان هزینه یا قلم خرید الزامی است.');
-      return;
-    }
+    // Title is now optional
 
     if (!categoryName.trim()) {
       setError('انتخاب دسته اصلی الزامی است.');
@@ -663,12 +660,12 @@ export function DetailedExpenseModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4"
+      className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/50 p-4 sm:p-6 flex items-start sm:items-center justify-center"
       role="dialog"
       aria-modal="true"
       aria-labelledby="detailed-expense-modal-title"
     >
-      <div className="my-6 w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+      <div className="my-auto w-full max-w-2xl max-h-[calc(100vh-2rem)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 pb-4">
           <div>
             <h2
@@ -706,7 +703,7 @@ export function DetailedExpenseModal({
                   htmlFor="det-title"
                   className="block text-sm font-medium text-slate-700"
                 >
-                  عنوان هزینه / کالا / خدمت <span className="text-red-600">*</span>
+                  عنوان هزینه / کالا / خدمت (اختیاری)
                 </label>
                 <button
                   type="button"

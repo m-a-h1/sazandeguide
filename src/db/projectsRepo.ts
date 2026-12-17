@@ -118,6 +118,14 @@ function serializeTag(doc: ExpenseTagDoc) {
   };
 }
 
+const LEGACY_ELLIPSIS_TITLE = "سیمان، گچ، پودر سنگ و ...";
+const EXPANDED_SEED_TITLE = "سیمان، گچ و خاک، گچ سفید، سیمان سفید و پودر سنگ";
+
+function normalizeLegacySeedTitle(title: string | null | undefined): string {
+  const trimmed = typeof title === "string" ? title : "";
+  return trimmed.trim() === LEGACY_ELLIPSIS_TITLE ? EXPANDED_SEED_TITLE : trimmed;
+}
+
 function serializeExpense(doc: ExpenseDoc) {
   const entryMode: ExpenseEntryMode =
     doc.entryMode === "detailed" || Boolean(doc.unitType)
@@ -159,7 +167,7 @@ function serializeExpense(doc: ExpenseDoc) {
     tagId: typeof doc.tagId === "number" ? doc.tagId : null,
     tagName: doc.tagName ?? "",
     dateJalali: doc.dateJalali,
-    title: doc.title,
+    title: normalizeLegacySeedTitle(doc.title),
     baseAmount: doc.baseAmount,
     overridePercent: typeof doc.overridePercent === "number" ? doc.overridePercent : null,
     source: doc.source ?? "دستی",
@@ -193,7 +201,12 @@ function serializeVersion(doc: PricingVersionDoc) {
     totalEstimatedAmount: doc.totalEstimatedAmount,
     diffFromBaseAmount: doc.diffFromBaseAmount,
     diffFromBasePercent: doc.diffFromBasePercent,
-    itemsSnapshot: Array.isArray(doc.itemsSnapshot) ? doc.itemsSnapshot : [],
+    itemsSnapshot: Array.isArray(doc.itemsSnapshot)
+      ? doc.itemsSnapshot.map((item) => ({
+          ...item,
+          title: normalizeLegacySeedTitle(item.title),
+        }))
+      : [],
     createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : undefined,
   };
 }
@@ -468,6 +481,7 @@ export async function deleteProjectForUser(userId: number, projectId: number) {
       ExpenseTagModel.deleteMany({ projectId }),
       PricingVersionModel.deleteMany({ projectId }),
       deleteAllMediaForProject(projectId),
+      import('./sharedFoldersRepo').then((m) => m.cleanupSharedFoldersForProject(projectId)),
       TreasuryCheckModel.updateMany(
         { userId, projectId },
         { $set: { projectId: null } }

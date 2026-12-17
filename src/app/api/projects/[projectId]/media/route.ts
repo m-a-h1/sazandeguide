@@ -19,6 +19,7 @@ import {
   validateAndClassifyUploadFile,
   validateMediaMetadataInput,
 } from '../../../../../utils/projectMedia';
+import { buildActorKey } from '../../../../../utils/sharedFolders';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -138,6 +139,7 @@ export async function POST(
         buffer: bytes,
         builderName: auth.displayName || auth.username,
         uploadedByName: auth.displayName || auth.username,
+        actorKey: buildActorKey(auth.actorType, auth.actorId),
       });
 
       if (!result) {
@@ -166,7 +168,10 @@ export async function POST(
       if (ids.length === 0) {
         return NextResponse.json({ error: 'آیتمی برای حذف انتخاب نشده است.' }, { status: 400 });
       }
-      const deleted = await deleteProjectMediaItems(auth.dbUserId, projectId, ids);
+      const deleted = await deleteProjectMediaItems(auth.dbUserId, projectId, ids, {
+        actorName: auth.displayName || auth.username,
+        actorKey: buildActorKey(auth.actorType, auth.actorId),
+      });
       if (!deleted) {
         return NextResponse.json({ error: 'پروژه یافت نشد.' }, { status: 404 });
       }
@@ -197,6 +202,7 @@ export async function POST(
         description: metaCheck.data.description,
         dateJalali: metaCheck.data.dateJalali,
         uploadedByName: auth.displayName || auth.username,
+        actorKey: buildActorKey(auth.actorType, auth.actorId),
       });
       if (!result) {
         return NextResponse.json({ error: 'پروژه یافت نشد.' }, { status: 404 });
@@ -235,6 +241,7 @@ export async function POST(
         buffer,
         builderName: auth.displayName || auth.username,
         uploadedByName: auth.displayName || auth.username,
+        actorKey: buildActorKey(auth.actorType, auth.actorId),
       });
       if (!result) {
         return NextResponse.json({ error: 'پروژه یافت نشد.' }, { status: 404 });
@@ -284,6 +291,7 @@ export async function POST(
         buffer: Buffer.from(out),
         builderName: auth.displayName || auth.username,
         uploadedByName: auth.displayName || auth.username,
+        actorKey: buildActorKey(auth.actorType, auth.actorId),
       });
       if (!result) {
         return NextResponse.json({ error: 'پروژه یافت نشد.' }, { status: 404 });

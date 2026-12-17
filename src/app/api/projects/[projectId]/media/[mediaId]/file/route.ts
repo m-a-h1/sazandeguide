@@ -68,7 +68,7 @@ export async function GET(
     const baseHeaders: Record<string, string> = {
       'Content-Type': mimeType,
       'X-Content-Type-Options': 'nosniff',
-      'Cache-Control': 'private, max-age=300',
+      'Cache-Control': 'private, no-cache, must-revalidate',
       'Content-Disposition': disposition,
       'Accept-Ranges': 'bytes',
     };

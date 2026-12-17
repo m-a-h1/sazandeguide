@@ -7,8 +7,11 @@ import {
   Check,
   CheckSquare,
   ChevronLeft,
+  ClipboardPaste,
+  Copy,
   Download,
   Edit3,
+  ExternalLink,
   File as FileIcon,
   FileAudio,
   FilePlus2,
@@ -23,6 +26,7 @@ import {
   LayoutGrid,
   List,
   MoreVertical,
+  Radio,
   Search,
   Share2,
   Square,
@@ -30,6 +34,8 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { useSharedFolders } from '../context/SharedFoldersContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import type { MediaFileCategory, ProjectMediaItem } from '../types/app';
 import { formatJalaliDisplay, getTodayJalali } from '../utils/jalali';
@@ -50,6 +56,7 @@ import {
 import { ConfirmModal } from './ConfirmModal';
 import { JalaliDatePicker } from './JalaliDatePicker';
 import { MediaPreviewModal } from './MediaPreviewModal';
+import { ShareFolderModal } from './ShareFolderModal';
 
 interface MediaViewProps {
   externalUploadNonce?: number;
@@ -95,7 +102,19 @@ function MediaTypeIcon({
 }
 
 export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
+  const { getAuthHeaders } = useAuth();
   const { activeProject, activeProjectId } = useWorkspace();
+  const {
+    getShareForFolder,
+    openShareWindow,
+    clipboardItems,
+    copyItems,
+    pasteInto,
+    liveConnected,
+    subscribeToProjectMedia,
+    activeWindowId,
+    refreshShares,
+  } = useSharedFolders();
 
   const [items, setItems] = useState<ProjectMediaItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -182,6 +201,11 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
   const [deleteTargetIds, setDeleteTargetIds] = useState<number[]>([]);
   const [deleteBusy, setDeleteBusy] = useState(false);
 
+  // Folder Sharing Modal & Paste Busy
+  const [shareTargetFolder, setShareTargetFolder] =
+    useState<ProjectMediaItem | null>(null);
+  const [pasting, setPasting] = useState(false);
+
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
   }, []);
@@ -192,25 +216,47 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
     return () => window.clearTimeout(t);
   }, [toastMsg]);
 
-  const fetchMediaItems = useCallback(async (projectId: number) => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const res = await fetch(`/api/projects/${projectId}/media`);
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setLoadError(data.error || 'خطا در دریافت فایل‌های پروژه.');
-        setItems([]);
-      } else {
-        setItems(Array.isArray(data.items) ? data.items : []);
+  const fetchMediaItems = useCallback(
+    async (projectId: number, options?: { silent?: boolean }) => {
+      const silent = Boolean(options?.silent);
+      if (!silent) {
+        setLoading(true);
+        setLoadError(null);
       }
-    } catch {
-      setLoadError('ارتباط با سرور برقرار نشد.');
-      setItems([]);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+      try {
+        const res = await fetch(`/api/projects/${projectId}/media`, {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: getAuthHeaders(),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          if (!silent) {
+            setLoadError(data.error || 'خطا در دریافت فایل‌های پروژه.');
+            setItems([]);
+          }
+        } else {
+          const loaded: ProjectMediaItem[] = Array.isArray(data.items)
+            ? data.items
+            : [];
+          setItems(loaded);
+          setPreviewItem((prev) =>
+            prev ? (loaded.find((i) => i.id === prev.id) ?? null) : null
+          );
+        }
+      } catch {
+        if (!silent) {
+          setLoadError('ارتباط با سرور برقرار نشد.');
+          setItems([]);
+        }
+      } finally {
+        if (!silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [getAuthHeaders]
+  );
 
   useEffect(() => {
     setCurrentFolderId(null);
@@ -225,6 +271,14 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
       setLoading(false);
     }
   }, [activeProjectId, fetchMediaItems]);
+
+  // Live SSE sync when a shared folder inside this project is modified by recipients
+  useEffect(() => {
+    if (!activeProjectId) return;
+    return subscribeToProjectMedia(activeProjectId, () => {
+      void fetchMediaItems(activeProjectId, { silent: true });
+    });
+  }, [activeProjectId, subscribeToProjectMedia, fetchMediaItems]);
 
   const lastUploadNonceRef = useRef(externalUploadNonce);
   useEffect(() => {
@@ -408,7 +462,11 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
       if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
         try {
           const res = await fetch(
-            `/api/projects/${item.projectId}/media/${item.id}/file`
+            `/api/projects/${item.projectId}/media/${item.id}/file`,
+            {
+              credentials: 'include',
+              headers: getAuthHeaders(),
+            }
           );
           if (res.ok) {
             const blob = await res.blob();
@@ -471,7 +529,11 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
     try {
       const res = await fetch(`/api/projects/${activeProjectId}/media`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(),
+        },
         body: JSON.stringify({
           action: 'folder',
           parentFolderId: currentFolderId,
@@ -531,7 +593,11 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
 
       const res = await fetch(`/api/projects/${activeProjectId}/media`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(),
+        },
         body: JSON.stringify(payload),
       });
       const data = await res.json().catch(() => ({}));
@@ -595,6 +661,8 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
 
         const res = await fetch(`/api/projects/${activeProjectId}/media`, {
           method: 'POST',
+          credentials: 'include',
+          headers: getAuthHeaders(),
           body: fd,
         });
         const data = await res.json().catch(() => ({}));
@@ -651,7 +719,11 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
         `/api/projects/${activeProjectId}/media/${editItem.id}`,
         {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...getAuthHeaders(),
+          },
           body: JSON.stringify({
             name: editName.trim(),
             description: editDesc.trim(),
@@ -689,7 +761,11 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
         `/api/projects/${activeProjectId}/media/${item.id}`,
         {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...getAuthHeaders(),
+          },
           body: JSON.stringify({ textContent: nextContent }),
         }
       );
@@ -737,7 +813,11 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
           `/api/projects/${activeProjectId}/media/${id}`,
           {
             method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...getAuthHeaders(),
+            },
             body: JSON.stringify({ parentFolderId: moveDestFolderId }),
           }
         );
@@ -770,7 +850,11 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
       if (deleteTargetIds.length === 1) {
         const res = await fetch(
           `/api/projects/${activeProjectId}/media/${deleteTargetIds[0]}`,
-          { method: 'DELETE' }
+          {
+            method: 'DELETE',
+            credentials: 'include',
+            headers: getAuthHeaders(),
+          }
         );
         const data = await res.json().catch(() => ({}));
         if (res.ok) {
@@ -786,7 +870,11 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
       } else {
         const res = await fetch(`/api/projects/${activeProjectId}/media`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...getAuthHeaders(),
+          },
           body: JSON.stringify({ action: 'bulk_delete', ids: deleteTargetIds }),
         });
         const data = await res.json().catch(() => ({}));
@@ -812,6 +900,7 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
       }
       setDeleteTargetIds([]);
       setSelectionMode(false);
+      void refreshShares();
       showToast('حذف با موفقیت انجام شد.');
     } catch {
       showToast('خطا در ارتباط با سرور هنگام حذف.');
@@ -824,6 +913,118 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
     const sub = collectSubtreeIds(items, deleteTargetIds);
     return sub.length > deleteTargetIds.length;
   }, [items, deleteTargetIds]);
+
+  const handleCopyMediaItems = useCallback(
+    (targets: ProjectMediaItem[]) => {
+      if (targets.length === 0) return;
+      copyItems(
+        targets.map((t) => ({
+          sourceKind: 'project',
+          sourceProjectId: t.projectId,
+          sourceShareId: null,
+          itemId: t.id,
+          name: t.name,
+          kind: t.kind,
+          fileCategory: t.fileCategory,
+          extension: t.extension,
+          sizeBytes: t.sizeBytes,
+        }))
+      );
+      showToast(
+        targets.length === 1
+          ? `«${targets[0].name}» کپی شد. می‌توانید در پوشه‌های پروژه یا پنجره‌های اشتراکی بچسبانید.`
+          : `${formatNumberFa(targets.length)} مورد کپی شد.`
+      );
+    },
+    [copyItems, showToast]
+  );
+
+  const handlePasteHere = useCallback(async () => {
+    if (!activeProjectId || clipboardItems.length === 0 || pasting) return;
+    setPasting(true);
+    try {
+      const result = await pasteInto({
+        destKind: 'project',
+        destProjectId: activeProjectId,
+        destShareId: null,
+        destParentFolderId: currentFolderId,
+      });
+      if (!result.ok) {
+        showToast(result.error || 'چسباندن فایل‌ها انجام نشد.');
+        return;
+      }
+      await fetchMediaItems(activeProjectId, { silent: true });
+      const count = result.createdItems?.length ?? clipboardItems.length;
+      showToast(`${formatNumberFa(count)} مورد در این پوشه چسبانده شد.`);
+    } finally {
+      setPasting(false);
+    }
+  }, [
+    activeProjectId,
+    clipboardItems.length,
+    currentFolderId,
+    fetchMediaItems,
+    pasteInto,
+    pasting,
+    showToast,
+  ]);
+
+  // Ctrl+C / Ctrl+V support when no modal or floating window is focused
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (activeWindowId !== null) return;
+      if (
+        folderModalOpen ||
+        createFileModalOpen ||
+        uploadModalOpen ||
+        editItem ||
+        moveTargetIds.length > 0 ||
+        deleteTargetIds.length > 0 ||
+        previewItem ||
+        shareTargetFolder
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+        const lower = e.key.toLowerCase();
+        if (lower === 'c' && selectedIds.length > 0) {
+          e.preventDefault();
+          const chosen = items.filter((i) => selectedIds.includes(i.id));
+          handleCopyMediaItems(chosen);
+        } else if (lower === 'v' && clipboardItems.length > 0) {
+          e.preventDefault();
+          void handlePasteHere();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeWindowId,
+    clipboardItems.length,
+    createFileModalOpen,
+    deleteTargetIds.length,
+    editItem,
+    folderModalOpen,
+    handleCopyMediaItems,
+    handlePasteHere,
+    items,
+    moveTargetIds.length,
+    previewItem,
+    selectedIds,
+    shareTargetFolder,
+    uploadModalOpen,
+  ]);
 
   if (!activeProject) {
     return (
@@ -870,9 +1071,17 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
       <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
-            <h1 className="text-base font-extrabold text-slate-900 sm:text-lg">
-              فایل‌ها و مستندات پروژه
-            </h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-base font-extrabold text-slate-900 sm:text-lg">
+                فایل‌ها و مستندات پروژه
+              </h1>
+              {liveConnected && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                  <Radio className="h-3 w-3" />
+                  همگام‌سازی زنده
+                </span>
+              )}
+            </div>
             <p className="mt-1 text-xs text-slate-500 tabular-nums">
               {activeProject.name} · {formatNumberFa(totalFoldersCount)} پوشه ·{' '}
               {formatNumberFa(totalFilesCount)} فایل ·{' '}
@@ -881,6 +1090,19 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {clipboardItems.length > 0 && (
+              <button
+                type="button"
+                disabled={pasting}
+                onClick={() => void handlePasteHere()}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                <ClipboardPaste className="h-4 w-4 text-sky-700" />
+                {pasting
+                  ? 'در حال چسباندن...'
+                  : `چسباندن اینجا (${formatNumberFa(clipboardItems.length)})`}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -1125,6 +1347,19 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
               <>
                 <button
                   type="button"
+                  onClick={() => {
+                    const chosen = items.filter((i) =>
+                      selectedIds.includes(i.id)
+                    );
+                    handleCopyMediaItems(chosen);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+                >
+                  <Copy className="h-3.5 w-3.5 text-sky-700" />
+                  کپی ({formatNumberFa(selectedIds.length)})
+                </button>
+                <button
+                  type="button"
                   onClick={() => openMoveModal(selectedIds)}
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
                 >
@@ -1226,6 +1461,10 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
             const isSelected = selectedIds.includes(item.id);
             const childCount =
               item.kind === 'folder' ? (folderChildCounts.get(item.id) ?? 0) : 0;
+            const folderShare =
+              item.kind === 'folder'
+                ? getShareForFolder(item.projectId, item.id)
+                : undefined;
             const thumbUrl =
               item.kind === 'file' && item.fileCategory === 'image'
                 ? `/api/projects/${item.projectId}/media/${item.id}/file`
@@ -1317,6 +1556,15 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
                     <div className="truncate text-sm font-bold text-slate-900">
                       {item.name}
                     </div>
+                    {folderShare && (
+                      <div className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                        <Share2 className="h-3 w-3 shrink-0" />
+                        <span className="truncate">
+                          اشتراک زنده ({formatNumberFa(folderShare.shares.length)}{' '}
+                          نفر)
+                        </span>
+                      </div>
+                    )}
                     {item.description && (
                       <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-600">
                         {item.description}
@@ -1359,6 +1607,10 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
             const isSelected = selectedIds.includes(item.id);
             const childCount =
               item.kind === 'folder' ? (folderChildCounts.get(item.id) ?? 0) : 0;
+            const folderShare =
+              item.kind === 'folder'
+                ? getShareForFolder(item.projectId, item.id)
+                : undefined;
             const locationNote =
               searchQuery.trim() && searchAllFolders
                 ? getFolderPathLabel(items, item.parentFolderId)
@@ -1417,8 +1669,16 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-bold text-slate-900 sm:text-sm">
-                      {item.name}
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="truncate text-xs font-bold text-slate-900 sm:text-sm">
+                        {item.name}
+                      </span>
+                      {folderShare && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 shrink-0">
+                          <Share2 className="h-3 w-3" />
+                          اشتراک زنده ({formatNumberFa(folderShare.shares.length)})
+                        </span>
+                      )}
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500 tabular-nums">
                       <span>{formatJalaliDisplay(item.dateJalali)}</span>
@@ -1552,6 +1812,64 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
                   : 'پیش‌نمایش فایل'}
               </button>
 
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const target = contextMenu.item;
+                  setContextMenu(null);
+                  handleCopyMediaItems([target]);
+                }}
+                className="flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-right font-medium text-slate-800 hover:bg-slate-100"
+              >
+                <Copy className="h-4 w-4 text-sky-700" />
+                کپی
+              </button>
+
+              {contextMenu.item.kind === 'folder' && (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const target = contextMenu.item;
+                      setContextMenu(null);
+                      setShareTargetFolder(target);
+                    }}
+                    className="flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-right font-medium text-slate-800 hover:bg-slate-100"
+                  >
+                    <Share2 className="h-4 w-4 text-emerald-700" />
+                    {getShareForFolder(
+                      contextMenu.item.projectId,
+                      contextMenu.item.id
+                    )
+                      ? 'تنظیمات اشتراک زنده پوشه'
+                      : 'اشتراک‌گذاری پوشه'}
+                  </button>
+                  {(() => {
+                    const existing = getShareForFolder(
+                      contextMenu.item.projectId,
+                      contextMenu.item.id
+                    );
+                    if (!existing) return null;
+                    return (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setContextMenu(null);
+                          openShareWindow(existing.id, existing.title);
+                        }}
+                        className="flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-right font-medium text-slate-800 hover:bg-slate-100"
+                      >
+                        <ExternalLink className="h-4 w-4 text-sky-700" />
+                        باز کردن در پنجره اشتراکی
+                      </button>
+                    );
+                  })()}
+                </>
+              )}
+
               {contextMenu.item.kind === 'file' && (
                 <>
                   <button
@@ -1578,7 +1896,7 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
                     className="flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-right font-medium text-slate-800 hover:bg-slate-100"
                   >
                     <Share2 className="h-4 w-4 text-slate-600" />
-                    اشتراک‌گذاری
+                    اشتراک‌گذاری فایل
                   </button>
                 </>
               )}
@@ -2314,12 +2632,35 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
         open={Boolean(previewItem)}
         item={previewItem}
         previewSiblings={previewableSiblings}
+        authHeaders={getAuthHeaders()}
         onSelectSibling={setPreviewItem}
         onClose={() => setPreviewItem(null)}
         onDownload={handleDownload}
         onShare={(item) => void handleShare(item)}
         onEditMetadata={openEditModal}
         onSaveTextContent={handleSaveInlineTextContent}
+      />
+
+      {/* Live Folder Sharing Modal */}
+      <ShareFolderModal
+        open={Boolean(shareTargetFolder)}
+        projectId={activeProjectId}
+        projectName={activeProject.name}
+        folderId={shareTargetFolder?.id ?? null}
+        folderName={shareTargetFolder?.name ?? ''}
+        existingShare={
+          shareTargetFolder
+            ? (getShareForFolder(
+                shareTargetFolder.projectId,
+                shareTargetFolder.id
+              ) ?? null)
+            : null
+        }
+        onClose={() => setShareTargetFolder(null)}
+        onSaved={() => {
+          void refreshShares();
+          showToast('تنظیمات اشتراک‌گذاری زنده پوشه ذخیره شد.');
+        }}
       />
 
       {/* Delete Confirmation Modal */}

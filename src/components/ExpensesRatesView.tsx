@@ -30,7 +30,7 @@ import {
   formatDetailedCalculationSummary,
   isDetailedExpense,
 } from '../utils/detailedExpense';
-import { formatJalaliDisplay, isJalaliInRange, normalizeDigits } from '../utils/jalali';
+import { compareJalaliDates, formatJalaliDisplay, isJalaliInRange, normalizeDigits } from '../utils/jalali';
 import {
   computePartnershipMetrics,
   computePerSqm,
@@ -42,11 +42,20 @@ import {
 import {
   flattenCategoryTreePaths,
   formatCategoryPathDisplay,
+  formatExpenseCategoryWithSubcategories,
   formatSubcategoryPathString,
   getExpenseCategoryPath,
   resolveHierarchicalCategoryRate,
   splitLegacySubcategoryPath,
 } from '../utils/categoryTree';
+import {
+  buildCategoryOrderMaps,
+  compareExpensesByCategory,
+  compareExpensesByDate,
+  hasDistinctExpenseTitle,
+  sortExpensesByMode,
+  type ExpenseSortMode,
+} from '../utils/expenseSorting';
 import { createProjectExportWorkbook } from '../utils/excelParser';
 import { ConfirmModal } from './ConfirmModal';
 import { TagManagerModal } from './TagManagerModal';
@@ -95,6 +104,7 @@ export function ExpensesRatesView({
 
   // Tag grouping & manager state
   const [viewMode, setViewMode] = useState<'grouped' | 'flat'>('grouped');
+  const [sortBy, setSortBy] = useState<ExpenseSortMode>('category');
   const [expandedTagIds, setExpandedTagIds] = useState<Record<number, boolean>>({});
   const [tagManagerOpen, setTagManagerOpen] = useState(false);
   const [tagDraftRates, setTagDraftRates] = useState<Record<number, string>>({});
@@ -202,17 +212,27 @@ export function ExpensesRatesView({
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
   }, [projectTags, displayedValuation.items]);
 
+  const rawExpById = useMemo(() => {
+    const map = new Map<number, ExpenseItem>();
+    for (const exp of projectExpenses) {
+      map.set(exp.id, exp);
+    }
+    return map;
+  }, [projectExpenses]);
+
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return displayedValuation.items.filter((item) => {
-      if (
-        q &&
-        !item.title.toLowerCase().includes(q) &&
-        !item.categoryName.toLowerCase().includes(q) &&
-        !item.subcategory.toLowerCase().includes(q) &&
-        !(item.tagName ?? '').toLowerCase().includes(q)
-      ) {
-        return false;
+    const filtered = displayedValuation.items.filter((item) => {
+      if (q) {
+        const rawExp = rawExpById.get(item.expenseId);
+        const matchTitle = item.title.toLowerCase().includes(q);
+        const matchDesc = (rawExp?.description ?? '').toLowerCase().includes(q);
+        const matchCat = item.categoryName.toLowerCase().includes(q);
+        const matchSub = item.subcategory.toLowerCase().includes(q);
+        const matchTag = (item.tagName ?? '').toLowerCase().includes(q);
+        if (!matchTitle && !matchDesc && !matchCat && !matchSub && !matchTag) {
+          return false;
+        }
       }
       if (filterCategory !== 'همه' && item.categoryName !== filterCategory) {
         return false;
@@ -239,8 +259,10 @@ export function ExpensesRatesView({
       }
       return true;
     });
+    return sortExpensesByMode(filtered, sortBy, projectCategories);
   }, [
     displayedValuation.items,
+    rawExpById,
     searchQuery,
     filterCategory,
     filterSubcategory,
@@ -248,18 +270,17 @@ export function ExpensesRatesView({
     filterRateType,
     dateFrom,
     dateTo,
+    sortBy,
+    projectCategories,
   ]);
 
   const groupedTableData = useMemo(() => {
     const currency = activeProject?.currency ?? 'تعیین‌نشده';
+    const orderMaps =
+      sortBy === 'category' ? buildCategoryOrderMaps(projectCategories) : null;
     const tagMap = new Map<number, ExpenseTag>();
     for (const t of projectTags) {
       tagMap.set(t.id, t);
-    }
-
-    const rawExpById = new Map<number, ExpenseItem>();
-    for (const exp of projectExpenses) {
-      rawExpById.set(exp.id, exp);
     }
 
     const bucketMap = new Map<
@@ -300,90 +321,136 @@ export function ExpensesRatesView({
       }
     }
 
-    const tagGroups = Array.from(bucketMap.values())
-      .map((bucket) => {
-        let totalBaseAmount = 0;
-        let totalEstimatedAmount = 0;
-        const categories = new Set<string>();
-        const sources = new Set<'CATEGORY' | 'TAG' | 'INDEPENDENT'>();
-        const weightedInputs: Array<
-          Pick<
-            ExpenseItem,
-            'baseAmount' | 'unitType' | 'quantity' | 'weightUnit'
-          >
-        > = [];
+    const tagGroups = Array.from(bucketMap.values()).map((bucket) => {
+      const sortedBucketItems = sortExpensesByMode(
+        bucket.items,
+        sortBy,
+        projectCategories
+      );
+      let totalBaseAmount = 0;
+      let totalEstimatedAmount = 0;
+      const categories = new Set<string>();
+      const sources = new Set<'CATEGORY' | 'TAG' | 'INDEPENDENT'>();
+      const weightedInputs: Array<
+        Pick<
+          ExpenseItem,
+          'baseAmount' | 'unitType' | 'quantity' | 'weightUnit'
+        >
+      > = [];
+      let latestDateJalali = sortedBucketItems[0]?.dateJalali ?? '';
 
-        for (const it of bucket.items) {
-          totalBaseAmount += it.baseAmount;
-          totalEstimatedAmount += it.estimatedAmount;
-          if (it.categoryName) categories.add(it.categoryName);
-          sources.add(it.rateSource);
-
-          const raw = rawExpById.get(it.expenseId);
-          weightedInputs.push({
-            baseAmount: it.baseAmount,
-            unitType: raw?.unitType ?? null,
-            quantity: raw?.quantity ?? null,
-            weightUnit: raw?.weightUnit ?? null,
-          });
+      for (const it of sortedBucketItems) {
+        totalBaseAmount += it.baseAmount;
+        totalEstimatedAmount += it.estimatedAmount;
+        const fullCatLabel = formatExpenseCategoryWithSubcategories(it);
+        if (fullCatLabel) categories.add(fullCatLabel);
+        sources.add(it.rateSource);
+        if (
+          it.dateJalali &&
+          (!latestDateJalali ||
+            compareJalaliDates(it.dateJalali, latestDateJalali) > 0)
+        ) {
+          latestDateJalali = it.dateJalali;
         }
 
-        const totalDiffAmount = totalEstimatedAmount - totalBaseAmount;
-        const blendedPercent =
-          totalBaseAmount > 0 ? (totalDiffAmount / totalBaseAmount) * 100 : bucket.tagPercent;
-        const rateSummary: 'TAG' | 'CATEGORY' | 'INDEPENDENT' | 'MIXED' =
-          sources.size === 1 ? Array.from(sources)[0] : 'MIXED';
+        const raw = rawExpById.get(it.expenseId);
+        weightedInputs.push({
+          baseAmount: it.baseAmount,
+          unitType: raw?.unitType ?? null,
+          quantity: raw?.quantity ?? null,
+          weightUnit: raw?.weightUnit ?? null,
+        });
+      }
 
-        const weightedPrice = computeWeightedTagPriceSummary(
-          weightedInputs,
-          currency,
-          bucket.tagPercent
-        );
+      const totalDiffAmount = totalEstimatedAmount - totalBaseAmount;
+      const blendedPercent =
+        totalBaseAmount > 0
+          ? (totalDiffAmount / totalBaseAmount) * 100
+          : bucket.tagPercent;
+      const rateSummary: 'TAG' | 'CATEGORY' | 'INDEPENDENT' | 'MIXED' =
+        sources.size === 1 ? Array.from(sources)[0] : 'MIXED';
 
-        const effectiveAveragePrice =
-          weightedPrice.totalNormalizedQuantity &&
-          weightedPrice.totalNormalizedQuantity > 0
-            ? totalEstimatedAmount / weightedPrice.totalNormalizedQuantity
-            : bucket.items.length > 0
-              ? totalEstimatedAmount / bucket.items.length
-              : null;
+      const weightedPrice = computeWeightedTagPriceSummary(
+        weightedInputs,
+        currency,
+        bucket.tagPercent
+      );
 
-        const effectiveAverageLabel =
-          effectiveAveragePrice !== null
-            ? `${formatAverageUnitPriceValue(effectiveAveragePrice, currency)}${
-                weightedPrice.unitLabel ? ` / ${weightedPrice.unitLabel}` : ''
-              }`
-            : '—';
-
-        const quantitySummaryLabel =
-          weightedPrice.totalNormalizedQuantity && weightedPrice.unitLabel
-            ? `${formatNumberFa(weightedPrice.totalNormalizedQuantity, {
-                maxDecimals: 2,
-              })} ${weightedPrice.unitLabel}`
+      const effectiveAveragePrice =
+        weightedPrice.totalNormalizedQuantity &&
+        weightedPrice.totalNormalizedQuantity > 0
+          ? totalEstimatedAmount / weightedPrice.totalNormalizedQuantity
+          : sortedBucketItems.length > 0
+            ? totalEstimatedAmount / sortedBucketItems.length
             : null;
 
-        return {
-          ...bucket,
-          totalBaseAmount,
-          totalEstimatedAmount,
-          totalDiffAmount,
-          blendedPercent,
-          categoriesLabel: Array.from(categories).join('، '),
-          rateSummary,
-          weightedPrice,
-          effectiveAverageLabel,
-          quantitySummaryLabel,
-        };
-      })
-      .sort((a, b) => b.totalBaseAmount - a.totalBaseAmount);
+      const effectiveAverageLabel =
+        effectiveAveragePrice !== null
+          ? `${formatAverageUnitPriceValue(effectiveAveragePrice, currency)}${
+              weightedPrice.unitLabel ? ` / ${weightedPrice.unitLabel}` : ''
+            }`
+          : '—';
 
-    return { tagGroups, untaggedItems };
+      const quantitySummaryLabel =
+        weightedPrice.totalNormalizedQuantity && weightedPrice.unitLabel
+          ? `${formatNumberFa(weightedPrice.totalNormalizedQuantity, {
+              maxDecimals: 2,
+            })} ${weightedPrice.unitLabel}`
+          : null;
+
+      return {
+        ...bucket,
+        items: sortedBucketItems,
+        totalBaseAmount,
+        totalEstimatedAmount,
+        totalDiffAmount,
+        blendedPercent,
+        categoriesLabel: Array.from(categories).join('، '),
+        latestDateJalali,
+        rateSummary,
+        weightedPrice,
+        effectiveAverageLabel,
+        quantitySummaryLabel,
+      };
+    });
+
+    if (sortBy === 'category' && orderMaps) {
+      tagGroups.sort((a, b) => {
+        if (a.items[0] && b.items[0]) {
+          const cmp = compareExpensesByCategory(a.items[0], b.items[0], orderMaps);
+          if (cmp !== 0) return cmp;
+        }
+        return b.totalBaseAmount - a.totalBaseAmount;
+      });
+    } else {
+      tagGroups.sort((a, b) => {
+        const dateCmp = compareJalaliDates(
+          b.latestDateJalali ?? '',
+          a.latestDateJalali ?? ''
+        );
+        if (dateCmp !== 0) return dateCmp;
+        if (a.items[0] && b.items[0]) {
+          return compareExpensesByDate(a.items[0], b.items[0]);
+        }
+        return b.totalBaseAmount - a.totalBaseAmount;
+      });
+    }
+
+    const sortedUntagged = sortExpensesByMode(
+      untaggedItems,
+      sortBy,
+      projectCategories
+    );
+
+    return { tagGroups, untaggedItems: sortedUntagged };
   }, [
     filteredItems,
     projectTags,
-    projectExpenses,
+    rawExpById,
     activeProject?.currency,
     isReadOnlyVersion,
+    sortBy,
+    projectCategories,
   ]);
 
   const displayedTaxPercent = displayedValuation.taxPercent;
@@ -926,7 +993,7 @@ export function ExpensesRatesView({
                                 </button>
                               </>
                             ) : (
-                              <span className="text-slate-500 truncate">
+                              <span className="text-slate-500 whitespace-normal break-words leading-4">
                                 ارث‌بری از «
                                 {resolved.inheritedFromPath?.at(-1) ??
                                   node.path[0]}
@@ -1756,41 +1823,76 @@ export function ExpensesRatesView({
 
       {/* Main Expenses Table */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        {filteredItems.length > 0 && groupedTableData.tagGroups.length > 0 && (
+        {filteredItems.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/70 px-4 py-2.5">
             <div className="flex items-center gap-2 text-xs text-slate-600 tabular-nums">
               <Layers className="h-4 w-4 text-slate-500" />
               <span>
-                {formatNumberFa(groupedTableData.tagGroups.length)} گروه برچسب
-                {groupedTableData.untaggedItems.length > 0
-                  ? ` · ${formatNumberFa(groupedTableData.untaggedItems.length)} ردیف بدون برچسب`
-                  : ''}
+                {groupedTableData.tagGroups.length > 0 ? (
+                  <>
+                    {formatNumberFa(groupedTableData.tagGroups.length)} گروه برچسب
+                    {groupedTableData.untaggedItems.length > 0
+                      ? ` · ${formatNumberFa(groupedTableData.untaggedItems.length)} ردیف بدون برچسب`
+                      : ''}
+                  </>
+                ) : (
+                  `${formatNumberFa(filteredItems.length)} ردیف هزینه`
+                )}
               </span>
             </div>
 
-            <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setViewMode('grouped')}
-                className={`rounded-md px-3 py-1 font-semibold transition-colors ${
-                  viewMode === 'grouped'
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                گروه‌بندی برچسب‌ها
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('flat')}
-                className={`rounded-md px-3 py-1 font-semibold transition-colors ${
-                  viewMode === 'flat'
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                نمایش فهرست ساده
-              </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setSortBy('category')}
+                  className={`rounded-md px-3 py-1 font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    sortBy === 'category'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  مرتب‌سازی: دسته‌بندی
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSortBy('date')}
+                  className={`rounded-md px-3 py-1 font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    sortBy === 'date'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  مرتب‌سازی: تاریخ
+                </button>
+              </div>
+
+              {groupedTableData.tagGroups.length > 0 && (
+                <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('grouped')}
+                    className={`rounded-md px-3 py-1 font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      viewMode === 'grouped'
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    گروه‌بندی برچسب‌ها
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('flat')}
+                    className={`rounded-md px-3 py-1 font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      viewMode === 'flat'
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    نمایش فهرست ساده
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1824,8 +1926,9 @@ export function ExpensesRatesView({
             <table className="w-full min-w-[920px] text-right text-xs">
               <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
                 <tr>
-                  <th className="px-4 py-3 font-semibold">نام هزینه / برچسب</th>
-                  <th className="px-3 py-3 font-semibold">دسته و زیرمجموعه</th>
+                  <th className="px-4 py-3 font-semibold">
+                    دسته‌بندی، عنوان و توضیحات
+                  </th>
                   <th className="px-3 py-3 font-semibold">مبلغ پایه</th>
                   <th className="px-3 py-3 font-semibold">درصد مؤثر</th>
                   <th className="px-3 py-3 font-semibold">مبلغ برآوردی</th>
@@ -1842,38 +1945,66 @@ export function ExpensesRatesView({
                     item: VersionItemSnapshot,
                     nested: boolean
                   ) => {
-                    const rawExp = projectExpenses.find(
-                      (e) => e.id === item.expenseId
-                    );
+                    const rawExp = rawExpById.get(item.expenseId);
                     const isEditingRate = editingOverrideId === item.expenseId;
+                    const path = getExpenseCategoryPath(item);
+                    const hasDistinctTitle = hasDistinctExpenseTitle(
+                      item.title,
+                      item.categoryName,
+                      path[0]
+                    );
+                    const displayLabel = hasDistinctTitle
+                      ? item.title.trim()
+                      : path[0] || item.categoryName;
 
                     return (
                       <tr
                         key={item.expenseId}
-                        className={
+                        className={`align-top transition-colors ${
                           nested
-                            ? 'bg-slate-50/70 hover:bg-slate-100/70 transition-colors'
-                            : 'hover:bg-slate-50/80 transition-colors'
-                        }
+                            ? 'bg-slate-50/70 hover:bg-slate-100/70'
+                            : 'hover:bg-slate-50/80'
+                        }`}
                       >
                         <td
-                          className={
+                          className={`min-w-[340px] py-4 ${
                             nested
-                              ? 'py-3 pl-4 pr-9 border-r-2 border-r-sky-700'
-                              : 'px-4 py-3'
-                          }
+                              ? 'pr-9 pl-4 border-r-2 border-r-sky-700'
+                              : 'px-4'
+                          }`}
                         >
-                          <div className="font-semibold text-slate-900">
-                            {item.title}
+                          {/* Full categories first */}
+                          <div className="font-bold text-slate-900 text-sm whitespace-normal break-words leading-6">
+                            {path[0] || item.categoryName}
+                            {path.length > 1 && (
+                              <span className="font-medium text-slate-600 mr-1.5 text-xs whitespace-normal break-words">
+                                ({formatCategoryPathDisplay(path.slice(1))})
+                              </span>
+                            )}
                           </div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 tabular-nums">
-                            <span>
-                              تاریخ: {formatJalaliDisplay(item.dateJalali)}
-                            </span>
+
+                          {/* Description directly underneath category */}
+                          {rawExp?.description && (
+                            <p className="mt-2 text-xs leading-5 text-slate-600 bg-slate-50/80 rounded-lg p-2.5 border border-slate-200/60">
+                              {rawExp.description}
+                            </p>
+                          )}
+
+                          {/* Metadata: distinct name (if present, before date), date, tag, calculation */}
+                          <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-500 tabular-nums">
+                            {hasDistinctTitle && (
+                              <>
+                                <span className="font-semibold text-slate-800">
+                                  {item.title}
+                                </span>
+                                <span aria-hidden="true">·</span>
+                              </>
+                            )}
+                            <span>{formatJalaliDisplay(item.dateJalali)}</span>
                             {!nested && item.tagName && (
                               <>
                                 <span aria-hidden="true">·</span>
-                                <span className="font-medium text-sky-900">
+                                <span className="font-semibold text-sky-900">
                                   برچسب: {item.tagName}
                                 </span>
                               </>
@@ -1902,24 +2033,6 @@ export function ExpensesRatesView({
                           </div>
                         </td>
 
-                        <td className="px-3 py-3 text-slate-700">
-                          {(() => {
-                            const path = getExpenseCategoryPath(item);
-                            return (
-                              <>
-                                <div className="font-medium text-slate-800">
-                                  {path[0] || item.categoryName}
-                                </div>
-                                {path.length > 1 && (
-                                  <div className="mt-0.5 text-[11px] text-slate-500">
-                                    {formatCategoryPathDisplay(path.slice(1))}
-                                  </div>
-                                )}
-                              </>
-                            );
-                          })()}
-                        </td>
-
                         <td className="px-3 py-3 font-medium text-slate-900 tabular-nums">
                           {formatCurrencyValue(
                             item.baseAmount,
@@ -1939,7 +2052,7 @@ export function ExpensesRatesView({
                                     normalizeDigits(e.target.value)
                                   )
                                 }
-                                aria-label={`درصد مستقل برای ${item.title}`}
+                                aria-label={`درصد مستقل برای ${displayLabel}`}
                                 className="w-16 rounded border border-sky-700 px-2 py-1 text-xs font-bold tabular-nums"
                               />
                               <button
@@ -1984,7 +2097,7 @@ export function ExpensesRatesView({
                                         : String(item.effectivePercent)
                                     );
                                   }}
-                                  aria-label={`تنظیم درصد مستقل برای ${item.title}`}
+                                  aria-label={`تنظیم درصد مستقل برای ${displayLabel}`}
                                   className="text-[11px] font-medium text-sky-800 hover:underline"
                                 >
                                   تغییر
@@ -2038,7 +2151,7 @@ export function ExpensesRatesView({
                                   onClick={() =>
                                     handleClearOverride(item.expenseId)
                                   }
-                                  aria-label={`حذف درصد مستقل ${item.title} و بازگشت به نرخ برچسب یا دسته`}
+                                  aria-label={`حذف درصد مستقل ${displayLabel} و بازگشت به نرخ برچسب یا دسته`}
                                   title="حذف درصد مستقل و بازگشت به نرخ برچسب یا دسته"
                                   className="inline-flex items-center gap-1 text-[11px] text-slate-600 hover:text-slate-950 underline"
                                 >
@@ -2066,7 +2179,7 @@ export function ExpensesRatesView({
                                 <button
                                   type="button"
                                   onClick={() => onOpenManualEdit(rawExp)}
-                                  aria-label={`ویرایش هزینه ${item.title}`}
+                                  aria-label={`ویرایش هزینه ${displayLabel}`}
                                   className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
                                 >
                                   <Edit3 className="h-3.5 w-3.5" />
@@ -2076,7 +2189,7 @@ export function ExpensesRatesView({
                                 <button
                                   type="button"
                                   onClick={() => setExpenseToDelete(rawExp)}
-                                  aria-label={`حذف هزینه ${item.title}`}
+                                  aria-label={`حذف هزینه ${displayLabel}`}
                                   className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
@@ -2110,8 +2223,8 @@ export function ExpensesRatesView({
 
                         return (
                           <React.Fragment key={`tag-group-${group.tagId}`}>
-                            <tr className="bg-white hover:bg-slate-50/90 transition-colors">
-                              <td className="px-4 py-3">
+                            <tr className="bg-white hover:bg-slate-50/90 transition-colors align-top">
+                              <td className="min-w-[340px] px-4 py-3.5">
                                 <button
                                   type="button"
                                   aria-expanded={isExpanded}
@@ -2134,33 +2247,56 @@ export function ExpensesRatesView({
                                     ({formatNumberFa(group.items.length)} ردیف)
                                   </span>
                                 </button>
-                                {(group.quantitySummaryLabel ||
+                                {(group.categoriesLabel ||
+                                  group.latestDateJalali ||
+                                  group.quantitySummaryLabel ||
                                   group.weightedPrice.averageBasePrice !==
                                     null) && (
-                                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 pr-6 text-[11px] text-slate-500 tabular-nums">
-                                    {group.quantitySummaryLabel && (
-                                      <span>
-                                        مقدار کل: {group.quantitySummaryLabel}
+                                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 pr-6 text-[11px] text-slate-500 tabular-nums whitespace-normal break-words leading-5">
+                                    {group.categoriesLabel && (
+                                      <span className="font-semibold text-slate-700 whitespace-normal break-words">
+                                        {group.categoriesLabel}
                                       </span>
                                     )}
-                                    {group.quantitySummaryLabel &&
-                                      group.weightedPrice.averageBasePrice !==
-                                        null && (
+                                    {group.categoriesLabel &&
+                                      group.latestDateJalali && (
                                         <span aria-hidden="true">·</span>
                                       )}
+                                    {group.latestDateJalali && (
+                                      <span>
+                                        آخرین ثبت:{' '}
+                                        {formatJalaliDisplay(
+                                          group.latestDateJalali
+                                        )}
+                                      </span>
+                                    )}
+                                    {group.quantitySummaryLabel && (
+                                      <>
+                                        {(group.categoriesLabel ||
+                                          group.latestDateJalali) && (
+                                          <span aria-hidden="true">·</span>
+                                        )}
+                                        <span>
+                                          مقدار کل: {group.quantitySummaryLabel}
+                                        </span>
+                                      </>
+                                    )}
                                     {group.weightedPrice.averageBasePrice !==
                                       null && (
-                                      <span>
-                                        میانگین قیمت:{' '}
-                                        {group.weightedPrice.averageBaseLabel}
-                                      </span>
+                                      <>
+                                        {(group.categoriesLabel ||
+                                          group.latestDateJalali ||
+                                          group.quantitySummaryLabel) && (
+                                          <span aria-hidden="true">·</span>
+                                        )}
+                                        <span>
+                                          میانگین قیمت:{' '}
+                                          {group.weightedPrice.averageBaseLabel}
+                                        </span>
+                                      </>
                                     )}
                                   </div>
                                 )}
-                              </td>
-
-                              <td className="px-3 py-3 text-slate-700">
-                                {group.categoriesLabel || '—'}
                               </td>
 
                               <td className="px-3 py-3 font-semibold text-slate-900 tabular-nums">
@@ -2346,7 +2482,7 @@ export function ExpensesRatesView({
                         <>
                           <tr className="bg-slate-50/70">
                             <td
-                              colSpan={isReadOnlyVersion ? 7 : 8}
+                              colSpan={isReadOnlyVersion ? 6 : 7}
                               className="px-4 py-2 text-[11px] font-bold text-slate-600"
                             >
                               ردیف‌های بدون برچسب (
@@ -2380,7 +2516,14 @@ export function ExpensesRatesView({
         title="تأیید حذف هزینه"
         description={
           expenseToDelete
-            ? `آیا از حذف هزینهٔ «${expenseToDelete.title}» از هزینه‌های پایهٔ این پروژه مطمئن هستید؟ نسخه‌های قیمت‌گذاری ذخیره‌شدهٔ قبلی دست‌نخورده باقی می‌مانند.`
+            ? `آیا از حذف هزینهٔ «${
+                hasDistinctExpenseTitle(
+                  expenseToDelete.title,
+                  expenseToDelete.categoryName
+                )
+                  ? expenseToDelete.title
+                  : expenseToDelete.categoryName
+              }» از هزینه‌های پایهٔ این پروژه مطمئن هستید؟ نسخه‌های قیمت‌گذاری ذخیره‌شدهٔ قبلی دست‌نخورده باقی می‌مانند.`
             : ''
         }
         confirmLabel="حذف هزینه"
