@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Sliders, Type, Check, RotateCcw } from 'lucide-react';
+import { Bell, Sliders, Type, Check, RotateCcw } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { toPersianDigits } from '../utils/jalali';
+import { ReportPushNotificationControl } from './ReportPushNotificationControl';
 
 const FONT_SIZE_PRESETS = [
   { scale: 0.9, label: 'کوچک (۹۰٪)', description: 'فشرده‌تر برای صفحه‌نمایش‌های کوچک‌تر' },
@@ -15,6 +15,9 @@ const FONT_SIZE_PRESETS = [
 
 export function SettingsView() {
   const { user } = useAuth();
+  const isBuilderAdmin = Boolean(
+    user?.isWorkspaceAdmin && user?.actorType === 'builder_admin'
+  );
   const storageKey = `builder_app_font_scale_${user?.username || 'guest'}`;
 
   const [currentScale, setCurrentScale] = useState<number>(1.0);
@@ -54,10 +57,10 @@ export function SettingsView() {
         <div>
           <div className="inline-flex items-center gap-2 text-sky-800">
             <Sliders className="h-5 w-5" />
-            <h1 className="text-lg font-bold text-slate-900">تنظیمات نمایش و فونت سایت</h1>
+            <h1 className="text-lg font-bold text-slate-900">تنظیمات</h1>
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            اندازه فونت و مقیاس نمایشی این سامانه روی هر دستگاه و برای هر کاربر به‌صورت اختصاصی ذخیره می‌شود.
+            مدیریت نمایش، اندازه فونت و{isBuilderAdmin ? ' تنظیمات اعلان‌های فوری گزارش‌ها' : ' ترجیحات کاربری این دستگاه'}.
           </p>
         </div>
         {savedMessage && (
@@ -67,6 +70,21 @@ export function SettingsView() {
           </div>
         )}
       </div>
+
+      {isBuilderAdmin && (
+        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+          <div className="flex items-center gap-2 border-b border-slate-100 pb-4">
+            <Bell className="h-5 w-5 text-slate-700" />
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">اعلان‌های فوری (Push)</h2>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                دریافت اعلان مرورگر هنگام ثبت گزارش روزانه جدید توسط کاربران تیم.
+              </p>
+            </div>
+          </div>
+          <ReportPushNotificationControl />
+        </div>
+      )}
 
       {/* Font Size Settings Card */}
       <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-6">
@@ -113,22 +131,6 @@ export function SettingsView() {
               </button>
             );
           })}
-        </div>
-
-        {/* Live Preview Box */}
-        <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 space-y-3">
-          <span className="text-xs font-semibold text-slate-700">پیش‌نمایش زنده اندازه متن:</span>
-          <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
-            <h3 className="text-base font-bold text-slate-900">پروژه تجاری و مسکونی مفخم</h3>
-            <p className="text-sm text-slate-700 leading-6">
-              این یک متن آزمایشی برای بررسی خوانایی و اندازه فونت سامانه در مقیاس فعلی ({toPersianDigits(Math.round(currentScale * 100))}٪) است. تمامی اعداد و جداول مالی متناسب با انتخاب شما تغییر می‌کنند.
-            </p>
-            <div className="flex items-center gap-3 pt-2 text-xs text-slate-500">
-              <span>کاربر: <strong className="text-slate-800">{user?.displayName || user?.username || 'مهمان'}</strong></span>
-              <span>·</span>
-              <span>دستگاه: <strong className="text-slate-800">ذخیره‌سازی محلی اختصاصی</strong></span>
-            </div>
-          </div>
         </div>
       </div>
     </div>

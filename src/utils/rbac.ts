@@ -94,8 +94,8 @@ export const SECTION_DEFINITIONS: SectionDefinition[] = [
   },
   {
     id: 'settings',
-    label: 'تنظیمات نمایش و فونت',
-    description: 'تغییر اندازه فونت و مقیاس نمایشی اختصاصی برای هر کاربر و دستگاه',
+    label: 'تنظیمات',
+    description: 'تنظیمات نمایش، اندازه فونت و ترجیحات کاربری برای هر دستگاه',
   },
 ];
 

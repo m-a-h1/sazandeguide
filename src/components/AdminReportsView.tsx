@@ -20,7 +20,6 @@ import {
 } from '../utils/jalali';
 import { JalaliDatePicker } from './JalaliDatePicker';
 import { ReportCard } from './ReportCard';
-import { ReportPushNotificationControl } from './ReportPushNotificationControl';
 
 type AdminReportsTab = 'daily' | 'by_user';
 
@@ -516,8 +515,6 @@ export function AdminReportsView() {
             </button>
           )}
         </div>
-
-        <ReportPushNotificationControl />
 
         {/* Two Tabs */}
         <div

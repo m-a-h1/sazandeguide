@@ -86,7 +86,7 @@ const NAV_ITEMS: Array<{
   { id: 'reports', label: 'گزارش روزانه', icon: Mic },
   { id: 'admin_reports', label: 'گزارش‌های کاربران', icon: ClipboardCheck },
   { id: 'team', label: 'کاربران و نقش‌ها', icon: UserCog },
-  { id: 'settings', label: 'تنظیمات نمایش و فونت', icon: Sliders },
+  { id: 'settings', label: 'تنظیمات', icon: Sliders },
 ];
 
 function MainWorkspaceShell() {
@@ -447,9 +447,11 @@ function MainWorkspaceShell() {
                               ? 'پوشه‌های اشتراکی و همگام‌سازی زنده'
                               : section === 'media'
                                 ? `${activeProject ? `${activeProject.name} — ` : ''}فایل‌ها و رسانه`
-                                : activeProject
-                                  ? activeProject.name
-                                  : 'سامانه برآورد ساخت'}
+                                : section === 'settings'
+                                  ? 'تنظیمات'
+                                  : activeProject
+                                    ? activeProject.name
+                                    : 'سامانه برآورد ساخت'}
             </div>
           </div>
 
