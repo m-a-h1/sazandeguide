@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   const { auth, response } = await requireAuth(request, {
-    anyOfSections: ['counterparties', 'treasury'],
+    anyOfSections: ['counterparties', 'treasury', 'project_sales'],
   });
   if (response || !auth) return response!;
 

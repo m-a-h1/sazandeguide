@@ -44,6 +44,7 @@ import {
   splitLegacySubcategoryPath,
 } from '../utils/categoryTree';
 import { HierarchicalCategoryPicker } from './HierarchicalCategoryPicker';
+import { PriceNumberInput } from './PriceNumberInput';
 
 interface DetailedExpenseSavePayload {
   categoryName: string;
@@ -227,7 +228,8 @@ export function DetailedExpenseModal({
     ? parseStrictNumericInput(totalPriceRaw)
     : null;
 
-  const isPartialDecimal = (raw: string) => /^\d+[.٫]$/.test(raw.trim());
+  const isPartialDecimal = (raw: string) =>
+    /^\d+[.٫]$/.test(raw.replace(/[,٬]/g, '').trim());
 
   const handleUnitTypeChange = (nextType: ExpenseUnitType) => {
     setUnitType(nextType);
@@ -921,20 +923,15 @@ export function DetailedExpenseModal({
                   >
                     {unitPriceLabel} <span className="text-red-600">*</span>
                   </label>
-                  <input
+                  <PriceNumberInput
                     id="det-unit-price"
-                    type="text"
-                    inputMode="decimal"
+                    allowDecimal
                     value={unitPriceRaw}
-                    onChange={(e) => handleUnitPriceChange(e.target.value)}
-                    placeholder="مثال: ۸۵۰۰۰۰۰۰"
-                    className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
+                    onChange={handleUnitPriceChange}
+                    currency={currency}
+                    placeholder="85000000"
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
                   />
-                  {parsedUnitPrice !== null && (
-                    <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
-                      {formatCurrencyValue(parsedUnitPrice, currency)}
-                    </p>
-                  )}
                 </div>
               </div>
             ) : (
@@ -996,24 +993,22 @@ export function DetailedExpenseModal({
                         >
                           {unitPriceLabel} <span className="text-red-600">*</span>
                         </label>
-                        <input
+                        <PriceNumberInput
                           id="det-unit-price"
-                          type="text"
-                          inputMode="decimal"
+                          allowDecimal
                           value={unitPriceRaw}
-                          onChange={(e) => handleUnitPriceChange(e.target.value)}
-                          placeholder="مثال: ۳۸۰۰۰۰۰۰"
-                          className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
+                          onChange={handleUnitPriceChange}
+                          currency={currency}
+                          placeholder="38000000"
+                          captionSuffix={
+                            priceAnchor === 'total' &&
+                            parsedQuantity !== null &&
+                            parsedQuantity > 0
+                              ? ' · از مبلغ کل'
+                              : undefined
+                          }
+                          className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
                         />
-                        {parsedUnitPrice !== null && (
-                          <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
-                            {formatCurrencyValue(parsedUnitPrice, currency)}
-                            {priceAnchor === 'total' &&
-                              parsedQuantity !== null &&
-                              parsedQuantity > 0 &&
-                              ' · از مبلغ کل'}
-                          </p>
-                        )}
                       </div>
 
                       <div>
@@ -1023,24 +1018,22 @@ export function DetailedExpenseModal({
                         >
                           {totalPriceLabel} <span className="text-red-600">*</span>
                         </label>
-                        <input
+                        <PriceNumberInput
                           id="det-total-price"
-                          type="text"
-                          inputMode="decimal"
+                          allowDecimal
                           value={totalPriceRaw}
-                          onChange={(e) => handleTotalPriceChange(e.target.value)}
-                          placeholder="مثال: ۱۵۲۰۰۰۰۰۰"
-                          className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
+                          onChange={handleTotalPriceChange}
+                          currency={currency}
+                          placeholder="152000000"
+                          captionSuffix={
+                            priceAnchor === 'unit' &&
+                            parsedQuantity !== null &&
+                            parsedQuantity > 0
+                              ? ' · از قیمت واحد'
+                              : undefined
+                          }
+                          className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
                         />
-                        {parsedTotalPrice !== null && (
-                          <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
-                            {formatCurrencyValue(parsedTotalPrice, currency)}
-                            {priceAnchor === 'unit' &&
-                              parsedQuantity !== null &&
-                              parsedQuantity > 0 &&
-                              ' · از قیمت واحد'}
-                          </p>
-                        )}
                       </div>
                     </>
                   )}
@@ -1055,24 +1048,22 @@ export function DetailedExpenseModal({
                       >
                         {unitPriceLabel} <span className="text-red-600">*</span>
                       </label>
-                      <input
+                      <PriceNumberInput
                         id="det-unit-price"
-                        type="text"
-                        inputMode="decimal"
+                        allowDecimal
                         value={unitPriceRaw}
-                        onChange={(e) => handleUnitPriceChange(e.target.value)}
-                        placeholder="مثال: ۳۸۰۰۰۰۰۰"
-                        className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
+                        onChange={handleUnitPriceChange}
+                        currency={currency}
+                        placeholder="38000000"
+                        captionSuffix={
+                          priceAnchor === 'total' &&
+                          parsedQuantity !== null &&
+                          parsedQuantity > 0
+                            ? ' · محاسبه‌شده از مبلغ کل'
+                            : undefined
+                        }
+                        className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
                       />
-                      {parsedUnitPrice !== null && (
-                        <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
-                          {formatCurrencyValue(parsedUnitPrice, currency)}
-                          {priceAnchor === 'total' &&
-                            parsedQuantity !== null &&
-                            parsedQuantity > 0 &&
-                            ' · محاسبه‌شده از مبلغ کل'}
-                        </p>
-                      )}
                     </div>
 
                     <div>
@@ -1082,24 +1073,22 @@ export function DetailedExpenseModal({
                       >
                         {totalPriceLabel} <span className="text-red-600">*</span>
                       </label>
-                      <input
+                      <PriceNumberInput
                         id="det-total-price"
-                        type="text"
-                        inputMode="decimal"
+                        allowDecimal
                         value={totalPriceRaw}
-                        onChange={(e) => handleTotalPriceChange(e.target.value)}
-                        placeholder="مثال: ۹۵۰۰۰۰۰۰"
-                        className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
+                        onChange={handleTotalPriceChange}
+                        currency={currency}
+                        placeholder="95000000"
+                        captionSuffix={
+                          priceAnchor === 'unit' &&
+                          parsedQuantity !== null &&
+                          parsedQuantity > 0
+                            ? ' · محاسبه‌شده از قیمت واحد'
+                            : undefined
+                        }
+                        className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
                       />
-                      {parsedTotalPrice !== null && (
-                        <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
-                          {formatCurrencyValue(parsedTotalPrice, currency)}
-                          {priceAnchor === 'unit' &&
-                            parsedQuantity !== null &&
-                            parsedQuantity > 0 &&
-                            ' · محاسبه‌شده از قیمت واحد'}
-                        </p>
-                      )}
                     </div>
                   </div>
                 )}

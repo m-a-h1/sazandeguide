@@ -1,0 +1,2367 @@
+import { connectToDatabase, DatabaseConfigError } from '../lib/mongodb';
+import { getNextSequence, getNextSequenceRange } from '../models/Counter';
+import {
+  PricingVersionModel,
+  type PricingVersionDoc,
+} from '../models/PricingVersion';
+import { ProjectModel, type ProjectDoc } from '../models/Project';
+import {
+  ProjectBuyerAccountModel,
+  type ProjectBuyerAccountDoc,
+} from '../models/ProjectBuyerAccount';
+import {
+  ProjectSaleConfigModel,
+  type ProjectSaleConfigDoc,
+} from '../models/ProjectSaleConfig';
+import {
+  ProjectSaleUnitModel,
+  type ProjectSaleUnitDoc,
+} from '../models/ProjectSaleUnit';
+import {
+  ProjectShareOrderModel,
+  type ProjectShareOrderDoc,
+} from '../models/ProjectShareOrder';
+import {
+  CounterpartyModel,
+  type CounterpartyDoc,
+} from '../models/Counterparty';
+import {
+  CounterpartyCategoryModel,
+  type CounterpartyCategoryDoc,
+} from '../models/CounterpartyCategory';
+import { DEFAULT_BUYER_CATEGORY_NAME } from '../utils/counterparties';
+import { ensureDefaultBuyerCategory } from './counterpartiesRepo';
+import {
+  ProjectWaitlistEntryModel,
+  type ProjectWaitlistEntryDoc,
+} from '../models/ProjectWaitlistEntry';
+import type {
+  Counterparty,
+  CounterpartyCategory,
+  PricingVersion,
+  Project,
+  ProjectBuyerAccount,
+  ProjectSaleConfig,
+  ProjectSaleOrder,
+  ProjectSalePaymentStatus,
+  ProjectSalePaymentStep,
+  ProjectSaleUnit,
+  ProjectSalesWorkspacePayload,
+  ProjectWaitlistEntry,
+  ProjectWaitlistStatus,
+} from '../types/app';
+import { getTodayJalali, parseJalaliDate } from '../utils/jalali';
+import {
+  applyInterestPercent,
+  checkUnitSaleEligibility,
+  checkUnitShareOrderCapacity,
+  computeOrderPaymentSummaryFromSteps,
+  computeProjectSalesSummary,
+  generateScaffoldUnitsForProject,
+  getUnitEffectivePrice,
+  normalizePhoneNumber,
+  resolveEffectiveProjectSaleConfig,
+  validateBulkUnitsInput,
+  validateBuyerInput,
+  validatePaymentStepsInput,
+  validateSaleConfigInput,
+  validateSaleOrderInput,
+  validateSaleUnitInput,
+  validateWaitlistInput,
+} from '../utils/projectSales';
+
+export class SalesValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SalesValidationError';
+  }
+}
+
+export class SalesConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SalesConflictError';
+  }
+}
+
+export class SalesNotFoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SalesNotFoundError';
+  }
+}
+
+function serializeProjectFromDoc(doc: ProjectDoc): Project {
+  return {
+    id: doc.id,
+    name: doc.name,
+    address: doc.address ?? '',
+    description: doc.description ?? '',
+    areaSqm: typeof doc.areaSqm === 'number' ? doc.areaSqm : null,
+    usefulAreaSqm:
+      typeof doc.usefulAreaSqm === 'number' ? doc.usefulAreaSqm : null,
+    floors: typeof doc.floors === 'number' ? doc.floors : null,
+    units: typeof doc.units === 'number' ? doc.units : null,
+    startDateJalali: doc.startDateJalali ?? '',
+    endDateJalali: doc.endDateJalali ?? '',
+    status: (doc.status as Project['status']) ?? 'در حال ساخت',
+    currency: (doc.currency as Project['currency']) ?? 'تعیین‌نشده',
+    taxPercent: typeof doc.taxPercent === 'number' ? doc.taxPercent : 0,
+    landPrice: typeof doc.landPrice === 'number' ? doc.landPrice : 0,
+    partnershipPercent:
+      typeof doc.partnershipPercent === 'number' ? doc.partnershipPercent : null,
+    pdfAuditNote: doc.pdfAuditNote ?? '',
+    draftCategoryRates: doc.draftCategoryRates ?? {},
+  };
+}
+
+function serializeVersionSummary(doc: PricingVersionDoc): PricingVersion {
+  return {
+    id: doc.id,
+    projectId: doc.projectId,
+    name: doc.name,
+    versionDateJalali: doc.versionDateJalali,
+    description: doc.description ?? '',
+    baseReferenceType: doc.baseReferenceType === 'VERSION' ? 'VERSION' : 'BASE',
+    parentVersionId:
+      typeof doc.parentVersionId === 'number' ? doc.parentVersionId : null,
+    parentVersionName: doc.parentVersionName ?? null,
+    categoryRatesSnapshot:
+      doc.categoryRatesSnapshot && typeof doc.categoryRatesSnapshot === 'object'
+        ? doc.categoryRatesSnapshot
+        : {},
+    taxPercentSnapshot:
+      typeof doc.taxPercentSnapshot === 'number' ? doc.taxPercentSnapshot : 0,
+    landPriceSnapshot:
+      typeof doc.landPriceSnapshot === 'number' ? doc.landPriceSnapshot : 0,
+    partnershipPercentSnapshot:
+      typeof doc.partnershipPercentSnapshot === 'number'
+        ? doc.partnershipPercentSnapshot
+        : null,
+    totalBaseAmount: doc.totalBaseAmount ?? 0,
+    totalReferenceAmount: doc.totalReferenceAmount ?? 0,
+    totalEstimatedAmount: doc.totalEstimatedAmount ?? 0,
+    diffFromBaseAmount: doc.diffFromBaseAmount ?? 0,
+    diffFromBasePercent: doc.diffFromBasePercent ?? 0,
+    itemsSnapshot: [],
+    createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : undefined,
+  };
+}
+
+async function getLatestPricingVersionsByProjectIds(
+  projectIds: number[]
+): Promise<Map<number, PricingVersion>> {
+  const result = new Map<number, PricingVersion>();
+  if (projectIds.length === 0) return result;
+  const docs = await PricingVersionModel.find({
+    projectId: { $in: projectIds },
+  })
+    .select('-itemsSnapshot')
+    .sort({ id: -1 })
+    .lean();
+  for (const doc of docs) {
+    if (!result.has(doc.projectId)) {
+      result.set(doc.projectId, serializeVersionSummary(doc));
+    }
+  }
+  return result;
+}
+
+export function serializeSaleConfig(
+  doc: ProjectSaleConfigDoc
+): ProjectSaleConfig {
+  return {
+    id: doc.id,
+    builderId: doc.builderId,
+    projectId: doc.projectId,
+    salesEnabled: doc.salesEnabled !== false,
+    totalShares: doc.totalShares,
+    shareUnitPrice: doc.shareUnitPrice ?? 0,
+    interestPercent:
+      typeof doc.interestPercent === 'number' &&
+      Number.isFinite(doc.interestPercent)
+        ? doc.interestPercent
+        : 0,
+    followLatestVersion: doc.followLatestVersion !== false,
+    defaultUnitAreaSqm: doc.defaultUnitAreaSqm ?? 100,
+    floorPrices: Array.isArray(doc.floorPrices)
+      ? doc.floorPrices.map((f) => ({
+          floorNumber: f.floorNumber,
+          label: f.label,
+          pricePerSqm: f.pricePerSqm ?? 0,
+          isCustomPrice: Boolean(f.isCustomPrice),
+          notes: f.notes ?? '',
+        }))
+      : [],
+    notes: doc.notes ?? '',
+    createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : undefined,
+    updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : undefined,
+  };
+}
+
+export function serializeSaleUnit(doc: ProjectSaleUnitDoc): ProjectSaleUnit {
+  return {
+    id: doc.id,
+    builderId: doc.builderId,
+    projectId: doc.projectId,
+    unitCode: doc.unitCode ?? '',
+    title: doc.title,
+    floorNumber: doc.floorNumber,
+    areaSqm: doc.areaSqm,
+    shareEquivalent: doc.shareEquivalent,
+    fixedPrice: doc.fixedPrice ?? 0,
+    autoPriceFromVersion: Boolean(doc.autoPriceFromVersion),
+    status: doc.status,
+    buyerId: typeof doc.buyerId === 'number' ? doc.buyerId : null,
+    soldDateJalali: doc.soldDateJalali ?? '',
+    notes: doc.notes ?? '',
+    createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : undefined,
+    updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : undefined,
+  };
+}
+
+export function serializeBuyerAccount(
+  doc: ProjectBuyerAccountDoc,
+  linkedCounterparty?: CounterpartyDoc | null
+): ProjectBuyerAccount {
+  return {
+    id: doc.id,
+    builderId: doc.builderId,
+    counterpartyId:
+      typeof doc.counterpartyId === 'number'
+        ? doc.counterpartyId
+        : linkedCounterparty?.id ?? null,
+    fullName: doc.fullName,
+    phone: doc.phone,
+    birthdayJalali: doc.birthdayJalali ?? linkedCounterparty?.birthdayJalali ?? '',
+    address: doc.address ?? linkedCounterparty?.address ?? '',
+    nationalId: doc.nationalId ?? linkedCounterparty?.nationalId ?? '',
+    notes: doc.notes ?? '',
+    categoryId:
+      typeof linkedCounterparty?.categoryId === 'number'
+        ? linkedCounterparty.categoryId
+        : null,
+    categoryName: linkedCounterparty?.categoryName ?? '',
+    createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : undefined,
+    updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : undefined,
+  };
+}
+
+function serializeCounterpartyForSales(doc: CounterpartyDoc): Counterparty {
+  return {
+    id: doc.id,
+    userId: doc.userId,
+    fullName: doc.fullName,
+    phone: doc.phone ?? '',
+    birthdayJalali: doc.birthdayJalali ?? '',
+    address: doc.address ?? '',
+    nationalId: doc.nationalId ?? '',
+    description: doc.description ?? '',
+    categoryId: typeof doc.categoryId === 'number' ? doc.categoryId : null,
+    categoryName: doc.categoryName ?? '',
+    createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : undefined,
+    updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : undefined,
+  };
+}
+
+function serializeCounterpartyCategoryForSales(
+  doc: CounterpartyCategoryDoc
+): CounterpartyCategory {
+  return {
+    id: doc.id,
+    userId: doc.userId,
+    name: doc.name,
+    description: doc.description ?? '',
+    createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : undefined,
+    updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : undefined,
+  };
+}
+
+export function serializeShareOrder(
+  doc: ProjectShareOrderDoc
+): ProjectSaleOrder {
+  return {
+    id: doc.id,
+    builderId: doc.builderId,
+    projectId: doc.projectId,
+    buyerId: doc.buyerId,
+    buyerName: doc.buyerName,
+    buyerPhone: doc.buyerPhone,
+    saleType: doc.saleType,
+    sharesCount: doc.sharesCount,
+    unitId: typeof doc.unitId === 'number' ? doc.unitId : null,
+    unitTitle: doc.unitTitle ?? '',
+    floorNumber: typeof doc.floorNumber === 'number' ? doc.floorNumber : null,
+    unitPriceApplied: doc.unitPriceApplied ?? 0,
+    totalAmount: doc.totalAmount ?? 0,
+    paidAmount: doc.paidAmount ?? 0,
+    paymentStatus: doc.paymentStatus ?? 'pending',
+    paymentSteps: Array.isArray(doc.paymentSteps)
+      ? doc.paymentSteps.map((s, idx) => ({
+          id: typeof s.id === 'number' ? s.id : idx + 1,
+          stepNumber: typeof s.stepNumber === 'number' ? s.stepNumber : idx + 1,
+          title: s.title ?? `مرحله ${idx + 1}`,
+          amount: typeof s.amount === 'number' ? s.amount : 0,
+          dueDateJalali: s.dueDateJalali ?? '',
+          status: s.status === 'paid' ? 'paid' : 'pending',
+          paidDateJalali: s.paidDateJalali ?? '',
+          paidAmount: typeof s.paidAmount === 'number' ? s.paidAmount : 0,
+          notes: s.notes ?? '',
+        }))
+      : [],
+    saleDateJalali: doc.saleDateJalali,
+    status: doc.status ?? 'active',
+    notes: doc.notes ?? '',
+    createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : undefined,
+    updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : undefined,
+  };
+}
+
+export function serializeWaitlistEntry(
+  doc: ProjectWaitlistEntryDoc
+): ProjectWaitlistEntry {
+  return {
+    id: doc.id,
+    builderId: doc.builderId,
+    projectId: doc.projectId,
+    buyerId: doc.buyerId,
+    buyerName: doc.buyerName,
+    buyerPhone: doc.buyerPhone,
+    interestType: doc.interestType ?? 'share',
+    requestedShares:
+      typeof doc.requestedShares === 'number' ? doc.requestedShares : null,
+    preferredFloor:
+      typeof doc.preferredFloor === 'number' ? doc.preferredFloor : null,
+    preferredUnitId:
+      typeof doc.preferredUnitId === 'number' ? doc.preferredUnitId : null,
+    preferredUnitTitle: doc.preferredUnitTitle ?? '',
+    maxBudget: typeof doc.maxBudget === 'number' ? doc.maxBudget : null,
+    status: doc.status ?? 'waiting',
+    convertedOrderId:
+      typeof doc.convertedOrderId === 'number' ? doc.convertedOrderId : null,
+    requestedDateJalali: doc.requestedDateJalali,
+    notes: doc.notes ?? '',
+    createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : undefined,
+    updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : undefined,
+  };
+}
+
+async function requireBuilderProject(
+  builderId: number,
+  projectId: number
+): Promise<Project> {
+  const doc = await ProjectModel.findOne({
+    userId: builderId,
+    id: projectId,
+  }).lean();
+  if (!doc) {
+    throw new SalesNotFoundError('پروژه موردنظر یافت نشد.');
+  }
+  return serializeProjectFromDoc(doc);
+}
+
+export async function getProjectSalesWorkspaceData(
+  builderId: number
+): Promise<ProjectSalesWorkspacePayload> {
+  await connectToDatabase();
+  const [ownedProjects, defaultBuyerCat] = await Promise.all([
+    ProjectModel.find({ userId: builderId }).select('id').lean(),
+    ensureDefaultBuyerCategory(builderId),
+  ]);
+  const ownedProjectIds = ownedProjects.map((p) => p.id);
+
+  const [
+    configDocs,
+    unitDocs,
+    buyerDocs,
+    counterpartyDocs,
+    counterpartyCategoryDocs,
+    orderDocs,
+    waitlistDocs,
+    latestVersionsMap,
+  ] = await Promise.all([
+    ProjectSaleConfigModel.find({ builderId }).sort({ projectId: 1 }).lean(),
+    ProjectSaleUnitModel.find({ builderId })
+      .sort({ floorNumber: 1, id: 1 })
+      .lean(),
+    ProjectBuyerAccountModel.find({ builderId }).sort({ id: -1 }).lean(),
+    CounterpartyModel.find({ userId: builderId })
+      .sort({ fullName: 1, id: -1 })
+      .lean(),
+    CounterpartyCategoryModel.find({ userId: builderId })
+      .sort({ id: 1 })
+      .lean(),
+    ProjectShareOrderModel.find({ builderId }).sort({ id: -1 }).lean(),
+    ProjectWaitlistEntryModel.find({ builderId }).sort({ id: -1 }).lean(),
+    getLatestPricingVersionsByProjectIds(ownedProjectIds),
+  ]);
+
+  // Ensure any legacy ProjectBuyerAccount is linked to a Counterparty record
+  const allCounterpartyDocs: CounterpartyDoc[] = [...counterpartyDocs];
+  const cpById = new Map<number, CounterpartyDoc>();
+  const cpByPhone = new Map<string, CounterpartyDoc>();
+  const cpByName = new Map<string, CounterpartyDoc>();
+  for (const cp of allCounterpartyDocs) {
+    cpById.set(cp.id, cp);
+    if (cp.phone) cpByPhone.set(normalizePhoneNumber(cp.phone), cp);
+    cpByName.set(cp.fullName.trim().toLowerCase(), cp);
+  }
+
+  let backfilledAnyCounterparty = false;
+  for (const buyer of buyerDocs) {
+    let linked =
+      typeof buyer.counterpartyId === 'number'
+        ? cpById.get(buyer.counterpartyId) ?? null
+        : null;
+    if (!linked && buyer.phone) {
+      linked = cpByPhone.get(normalizePhoneNumber(buyer.phone)) ?? null;
+    }
+    if (!linked) {
+      linked = cpByName.get(buyer.fullName.trim().toLowerCase()) ?? null;
+    }
+    if (!linked) {
+      const cpSeq = await getNextSequence('counterparties');
+      const createdCp = await CounterpartyModel.create({
+        id: cpSeq,
+        userId: builderId,
+        fullName: buyer.fullName,
+        phone: buyer.phone,
+        birthdayJalali: buyer.birthdayJalali ?? '',
+        address: buyer.address ?? '',
+        nationalId: buyer.nationalId ?? '',
+        description: buyer.notes ?? '',
+        categoryId: defaultBuyerCat.id,
+        categoryName: defaultBuyerCat.name,
+      });
+      linked = createdCp.toObject();
+      cpById.set(linked.id, linked);
+      if (linked.phone) cpByPhone.set(normalizePhoneNumber(linked.phone), linked);
+      cpByName.set(linked.fullName.trim().toLowerCase(), linked);
+      allCounterpartyDocs.push(linked);
+      backfilledAnyCounterparty = true;
+    }
+    if (buyer.counterpartyId !== linked.id) {
+      buyer.counterpartyId = linked.id;
+      await ProjectBuyerAccountModel.updateOne(
+        { builderId, id: buyer.id },
+        { $set: { counterpartyId: linked.id } }
+      ).catch(() => {});
+    }
+  }
+
+  if (backfilledAnyCounterparty) {
+    allCounterpartyDocs.sort((a, b) =>
+      a.fullName.localeCompare(b.fullName, 'fa')
+    );
+  }
+
+  return {
+    configs: configDocs.map(serializeSaleConfig),
+    units: unitDocs.map(serializeSaleUnit),
+    buyers: buyerDocs.map((doc) =>
+      serializeBuyerAccount(
+        doc,
+        typeof doc.counterpartyId === 'number'
+          ? cpById.get(doc.counterpartyId) ?? null
+          : null
+      )
+    ),
+    counterparties: allCounterpartyDocs.map(serializeCounterpartyForSales),
+    counterpartyCategories: counterpartyCategoryDocs.map(
+      serializeCounterpartyCategoryForSales
+    ),
+    orders: orderDocs.map(serializeShareOrder),
+    waitlist: waitlistDocs.map(serializeWaitlistEntry),
+    latestVersions: Array.from(latestVersionsMap.values()),
+  };
+}
+
+export async function updateProjectSaleInterestSettings(params: {
+  builderId: number;
+  projectId: number;
+  interestPercent: number;
+  followLatestVersion?: boolean;
+}): Promise<ProjectSaleConfig> {
+  await connectToDatabase();
+  const project = await requireBuilderProject(params.builderId, params.projectId);
+
+  if (
+    typeof params.interestPercent !== 'number' ||
+    !Number.isFinite(params.interestPercent) ||
+    params.interestPercent < 0 ||
+    params.interestPercent > 1000
+  ) {
+    throw new SalesValidationError(
+      'درصد سود مورد نظر باید عددی بین ۰ تا ۱۰۰۰ درصد باشد.'
+    );
+  }
+  const cleanInterest = Math.round(params.interestPercent * 100) / 100;
+
+  const [existing, latestMap] = await Promise.all([
+    ProjectSaleConfigModel.findOne({
+      builderId: params.builderId,
+      projectId: params.projectId,
+    }).lean(),
+    getLatestPricingVersionsByProjectIds([params.projectId]),
+  ]);
+
+  const latestVersion = latestMap.get(params.projectId) ?? null;
+
+  if (existing) {
+    const updateSet: Record<string, unknown> = {
+      interestPercent: cleanInterest,
+    };
+    if (typeof params.followLatestVersion === 'boolean') {
+      updateSet.followLatestVersion = params.followLatestVersion;
+      if (params.followLatestVersion && latestVersion) {
+        const synced = resolveEffectiveProjectSaleConfig(
+          project,
+          {
+            ...serializeSaleConfig(existing),
+            interestPercent: cleanInterest,
+            followLatestVersion: true,
+          },
+          params.builderId,
+          latestVersion
+        );
+        updateSet.shareUnitPrice = synced.shareUnitPrice;
+        updateSet.floorPrices = synced.floorPrices;
+      }
+    }
+    const updated = await ProjectSaleConfigModel.findOneAndUpdate(
+      { builderId: params.builderId, projectId: params.projectId },
+      { $set: updateSet },
+      { returnDocument: 'after' }
+    ).lean();
+    if (!updated) {
+      throw new Error('به‌روزرسانی درصد سود انجام نشد.');
+    }
+    return serializeSaleConfig(updated);
+  }
+
+  const effective = resolveEffectiveProjectSaleConfig(
+    project,
+    null,
+    params.builderId,
+    latestVersion
+  );
+  const id = await getNextSequence('project_sale_configs');
+  const created = await ProjectSaleConfigModel.create({
+    id,
+    builderId: params.builderId,
+    projectId: params.projectId,
+    salesEnabled: effective.salesEnabled,
+    totalShares: effective.totalShares,
+    shareUnitPrice: effective.shareUnitPrice,
+    interestPercent: cleanInterest,
+    followLatestVersion:
+      typeof params.followLatestVersion === 'boolean'
+        ? params.followLatestVersion
+        : true,
+    defaultUnitAreaSqm: effective.defaultUnitAreaSqm,
+    floorPrices: effective.floorPrices,
+    notes: '',
+  });
+  return serializeSaleConfig(created.toObject());
+}
+
+export async function upsertProjectSaleConfig(params: {
+  builderId: number;
+  projectId: number;
+  rawInput: Record<string, unknown>;
+  syncAvailableUnitsFromFloorPrices?: boolean;
+}): Promise<{ config: ProjectSaleConfig; updatedUnitsCount: number }> {
+  await connectToDatabase();
+  const project = await requireBuilderProject(params.builderId, params.projectId);
+
+  const validated = validateSaleConfigInput(params.rawInput);
+  if (!validated.valid || !validated.data) {
+    throw new SalesValidationError(
+      validated.error ?? 'تنظیمات فروش پروژه معتبر نیست.'
+    );
+  }
+
+  const [unitsDocs, ordersDocs, latestVersionsMap] = await Promise.all([
+    ProjectSaleUnitModel.find({
+      builderId: params.builderId,
+      projectId: params.projectId,
+    }).lean(),
+    ProjectShareOrderModel.find({
+      builderId: params.builderId,
+      projectId: params.projectId,
+    }).lean(),
+    getLatestPricingVersionsByProjectIds([params.projectId]),
+  ]);
+
+  const latestVersion = latestVersionsMap.get(params.projectId) ?? null;
+
+  const currentSummary = computeProjectSalesSummary({
+    project,
+    config: null,
+    units: unitsDocs.map(serializeSaleUnit),
+    orders: ordersDocs.map(serializeShareOrder),
+    waitlist: [],
+    buyers: [],
+    latestVersion,
+  });
+
+  if (validated.data.totalShares < currentSummary.totalSharesSold) {
+    throw new SalesConflictError(
+      `کل سهام نمی‌تواند کمتر از سهام فروخته‌شده فعلی (${currentSummary.totalSharesSold}) باشد.`
+    );
+  }
+
+  const effectiveConfig = resolveEffectiveProjectSaleConfig(
+    project,
+    {
+      ...validated.data,
+      builderId: params.builderId,
+      projectId: params.projectId,
+    },
+    params.builderId,
+    latestVersion
+  );
+
+  const dataToSave = {
+    salesEnabled: effectiveConfig.salesEnabled,
+    totalShares: effectiveConfig.totalShares,
+    shareUnitPrice: effectiveConfig.shareUnitPrice,
+    interestPercent: effectiveConfig.interestPercent,
+    followLatestVersion: effectiveConfig.followLatestVersion !== false,
+    defaultUnitAreaSqm: effectiveConfig.defaultUnitAreaSqm,
+    floorPrices: effectiveConfig.floorPrices,
+    notes: validated.data.notes,
+  };
+
+  const existing = await ProjectSaleConfigModel.findOne({
+    builderId: params.builderId,
+    projectId: params.projectId,
+  }).lean();
+
+  let savedDoc: ProjectSaleConfigDoc | null = null;
+  if (existing) {
+    savedDoc = await ProjectSaleConfigModel.findOneAndUpdate(
+      { builderId: params.builderId, projectId: params.projectId },
+      { $set: dataToSave },
+      { returnDocument: 'after' }
+    ).lean();
+  } else {
+    const id = await getNextSequence('project_sale_configs');
+    const created = await ProjectSaleConfigModel.create({
+      id,
+      builderId: params.builderId,
+      projectId: params.projectId,
+      ...dataToSave,
+    });
+    savedDoc = created.toObject();
+  }
+
+  let updatedUnitsCount = 0;
+  if (
+    params.syncAvailableUnitsFromFloorPrices &&
+    dataToSave.floorPrices.length > 0
+  ) {
+    const floorRateMap = new Map<number, number>();
+    for (const fp of dataToSave.floorPrices) {
+      if (fp.pricePerSqm > 0) {
+        floorRateMap.set(fp.floorNumber, fp.pricePerSqm);
+      }
+    }
+    for (const unit of unitsDocs) {
+      if (unit.status !== 'available') continue;
+      const rate = floorRateMap.get(unit.floorNumber);
+      if (rate && rate > 0) {
+        const nextPrice = Math.round(unit.areaSqm * rate);
+        await ProjectSaleUnitModel.updateOne(
+          { builderId: params.builderId, id: unit.id, status: 'available' },
+          { $set: { fixedPrice: nextPrice } }
+        );
+        updatedUnitsCount += 1;
+      }
+    }
+  }
+
+  if (!savedDoc) {
+    throw new Error('ذخیره تنظیمات فروش پروژه انجام نشد.');
+  }
+
+  return {
+    config: serializeSaleConfig(savedDoc),
+    updatedUnitsCount,
+  };
+}
+
+export async function generateProjectUnitsFromSpecs(
+  builderId: number,
+  projectId: number,
+  options?: {
+    customUnits?: unknown;
+    syncTotalShares?: boolean;
+  }
+): Promise<ProjectSaleUnit[]> {
+  await connectToDatabase();
+  const project = await requireBuilderProject(builderId, projectId);
+
+  const existingUnits = await ProjectSaleUnitModel.find({
+    builderId,
+    projectId,
+  })
+    .sort({ floorNumber: 1, id: 1 })
+    .lean();
+
+  if (existingUnits.length > 0) {
+    throw new SalesConflictError(
+      'برای این پروژه از قبل واحد تعریف شده است. می‌توانید از دکمه تنظیم متراژ واحدها استفاده کنید.'
+    );
+  }
+
+  const [configDoc, latestVersionsMap] = await Promise.all([
+    ProjectSaleConfigModel.findOne({
+      builderId,
+      projectId,
+    }).lean(),
+    getLatestPricingVersionsByProjectIds([projectId]),
+  ]);
+  const latestVersion = latestVersionsMap.get(projectId) ?? null;
+
+  const effectiveConfig = resolveEffectiveProjectSaleConfig(
+    project,
+    configDoc ? serializeSaleConfig(configDoc) : null,
+    builderId,
+    latestVersion
+  );
+
+  let unitsToInsert: Array<
+    Omit<ProjectSaleUnit, 'id' | 'createdAt' | 'updatedAt'>
+  > = [];
+  let sumShareEquivalent = effectiveConfig.totalShares;
+
+  if (options?.customUnits !== undefined && options.customUnits !== null) {
+    const validatedBulk = validateBulkUnitsInput(options.customUnits);
+    if (!validatedBulk.valid || !validatedBulk.items) {
+      throw new SalesValidationError(
+        validatedBulk.error ?? 'اطلاعات متراژ واحدها معتبر نیست.'
+      );
+    }
+    sumShareEquivalent =
+      validatedBulk.totalShareEquivalent ?? effectiveConfig.totalShares;
+    unitsToInsert = validatedBulk.items.map((item) => ({
+      builderId,
+      projectId,
+      unitCode: item.unitCode,
+      title: item.title,
+      floorNumber: item.floorNumber,
+      areaSqm: item.areaSqm,
+      shareEquivalent: item.shareEquivalent,
+      fixedPrice:
+        item.fixedPrice > 0
+          ? item.fixedPrice
+          : getUnitEffectivePrice(
+              {
+                fixedPrice: 0,
+                areaSqm: item.areaSqm,
+                floorNumber: item.floorNumber,
+                autoPriceFromVersion: true,
+                status: 'available',
+              },
+              effectiveConfig
+            ),
+      autoPriceFromVersion:
+        typeof item.autoPriceFromVersion === 'boolean'
+          ? item.autoPriceFromVersion
+          : item.fixedPrice <= 0,
+      status: item.status === 'reserved' ? 'reserved' : 'available',
+      buyerId: null,
+      soldDateJalali: '',
+      notes: item.notes,
+    }));
+  } else {
+    unitsToInsert = generateScaffoldUnitsForProject({
+      project,
+      config: effectiveConfig,
+      builderId,
+    });
+    sumShareEquivalent = unitsToInsert.reduce(
+      (acc, u) => acc + u.shareEquivalent,
+      0
+    );
+  }
+
+  const targetTotalShares = options?.syncTotalShares
+    ? Math.max(1, sumShareEquivalent)
+    : effectiveConfig.totalShares;
+
+  if (!configDoc) {
+    const cfgId = await getNextSequence('project_sale_configs');
+    await ProjectSaleConfigModel.create({
+      id: cfgId,
+      builderId,
+      projectId,
+      salesEnabled: effectiveConfig.salesEnabled,
+      totalShares: targetTotalShares,
+      shareUnitPrice: effectiveConfig.shareUnitPrice,
+      interestPercent: effectiveConfig.interestPercent,
+      followLatestVersion: effectiveConfig.followLatestVersion !== false,
+      defaultUnitAreaSqm: effectiveConfig.defaultUnitAreaSqm,
+      floorPrices: effectiveConfig.floorPrices,
+      notes: '',
+    });
+  } else if (options?.syncTotalShares) {
+    const orderDocs = await ProjectShareOrderModel.find({
+      builderId,
+      projectId,
+      status: 'active',
+    }).lean();
+    const soldShares = orderDocs.reduce((acc, o) => acc + o.sharesCount, 0);
+    if (targetTotalShares < soldShares) {
+      throw new SalesConflictError(
+        `مجموع سهام واحدها (${targetTotalShares}) نمی‌تواند کمتر از سهام فروخته‌شده فعلی (${soldShares}) باشد.`
+      );
+    }
+    await ProjectSaleConfigModel.updateOne(
+      { builderId, projectId },
+      { $set: { totalShares: targetTotalShares } }
+    );
+  }
+
+  if (unitsToInsert.length === 0) return [];
+
+  const firstId = await getNextSequenceRange(
+    'project_sale_units',
+    unitsToInsert.length
+  );
+
+  const docsToInsert = unitsToInsert.map((item, idx) => ({
+    ...item,
+    id: firstId + idx,
+  }));
+
+  const inserted = await ProjectSaleUnitModel.insertMany(docsToInsert);
+  return inserted.map((doc) => serializeSaleUnit(doc.toObject()));
+}
+
+export async function bulkUpdateProjectSaleUnits(params: {
+  builderId: number;
+  projectId: number;
+  rawUnits: unknown;
+  syncTotalShares?: boolean;
+}): Promise<{ units: ProjectSaleUnit[]; totalShares: number }> {
+  await connectToDatabase();
+  const project = await requireBuilderProject(params.builderId, params.projectId);
+
+  const validated = validateBulkUnitsInput(params.rawUnits);
+  if (!validated.valid || !validated.items) {
+    throw new SalesValidationError(
+      validated.error ?? 'اطلاعات واحدها معتبر نیست.'
+    );
+  }
+
+  const [existingDocs, configDoc, orderDocs, latestVersionsMap] = await Promise.all([
+    ProjectSaleUnitModel.find({
+      builderId: params.builderId,
+      projectId: params.projectId,
+    }).lean(),
+    ProjectSaleConfigModel.findOne({
+      builderId: params.builderId,
+      projectId: params.projectId,
+    }).lean(),
+    ProjectShareOrderModel.find({
+      builderId: params.builderId,
+      projectId: params.projectId,
+    }).lean(),
+    getLatestPricingVersionsByProjectIds([params.projectId]),
+  ]);
+
+  const latestVersion = latestVersionsMap.get(params.projectId) ?? null;
+
+  const effectiveConfig = resolveEffectiveProjectSaleConfig(
+    project,
+    configDoc ? serializeSaleConfig(configDoc) : null,
+    params.builderId,
+    latestVersion
+  );
+
+  const existingById = new Map<number, ProjectSaleUnitDoc>();
+  for (const doc of existingDocs) {
+    existingById.set(doc.id, doc);
+  }
+
+  const newItems = validated.items.filter((i) => i.id === null);
+  const firstNewId =
+    newItems.length > 0
+      ? await getNextSequenceRange('project_sale_units', newItems.length)
+      : 0;
+  let newIdCursor = firstNewId;
+
+  const updatedUnitShareMap = new Map<number, number>();
+  for (const doc of existingDocs) {
+    updatedUnitShareMap.set(doc.id, doc.shareEquivalent);
+  }
+
+  let newAddedShares = 0;
+  const ops: Promise<unknown>[] = [];
+
+  const activeShareSoldByUnit = new Map<number, number>();
+  for (const ord of orderDocs) {
+    if (ord.status !== 'canceled' && ord.saleType === 'share' && typeof ord.unitId === 'number') {
+      activeShareSoldByUnit.set(
+        ord.unitId,
+        (activeShareSoldByUnit.get(ord.unitId) ?? 0) + (ord.sharesCount || 0)
+      );
+    }
+  }
+
+  for (const item of validated.items) {
+    if (item.id !== null) {
+      const existing = existingById.get(item.id);
+      if (!existing) {
+        throw new SalesNotFoundError(`واحد با شناسه ${item.id} یافت نشد.`);
+      }
+      if (existing.status === 'sold') {
+        // Keep sold units immutable
+        continue;
+      }
+      const soldSharesOnUnit = activeShareSoldByUnit.get(item.id) ?? 0;
+      if (soldSharesOnUnit > 0 && item.shareEquivalent < soldSharesOnUnit) {
+        throw new SalesConflictError(
+          `سهام معادل «${existing.title}» نمی‌تواند کمتر از سهام فروخته‌شده فعلی آن (${soldSharesOnUnit} سهم) باشد.`
+        );
+      }
+      const nextStatus = item.status === 'reserved' ? 'reserved' : 'available';
+      updatedUnitShareMap.set(item.id, item.shareEquivalent);
+      const isAuto =
+        typeof item.autoPriceFromVersion === 'boolean'
+          ? item.autoPriceFromVersion
+          : item.fixedPrice <= 0;
+      const computedPrice =
+        item.fixedPrice > 0
+          ? item.fixedPrice
+          : getUnitEffectivePrice(
+              {
+                fixedPrice: 0,
+                areaSqm: item.areaSqm,
+                floorNumber: item.floorNumber,
+                autoPriceFromVersion: true,
+                status: nextStatus,
+              },
+              effectiveConfig
+            );
+      ops.push(
+        ProjectSaleUnitModel.updateOne(
+          {
+            builderId: params.builderId,
+            projectId: params.projectId,
+            id: item.id,
+            status: { $ne: 'sold' },
+          },
+          {
+            $set: {
+              unitCode: item.unitCode,
+              title: item.title,
+              floorNumber: item.floorNumber,
+              areaSqm: item.areaSqm,
+              shareEquivalent: item.shareEquivalent,
+              fixedPrice: computedPrice,
+              autoPriceFromVersion: isAuto,
+              status: nextStatus,
+              notes: item.notes,
+            },
+          }
+        )
+      );
+    } else {
+      const id = newIdCursor++;
+      newAddedShares += item.shareEquivalent;
+      const isAuto =
+        typeof item.autoPriceFromVersion === 'boolean'
+          ? item.autoPriceFromVersion
+          : item.fixedPrice <= 0;
+      const computedPrice =
+        item.fixedPrice > 0
+          ? item.fixedPrice
+          : getUnitEffectivePrice(
+              {
+                fixedPrice: 0,
+                areaSqm: item.areaSqm,
+                floorNumber: item.floorNumber,
+                autoPriceFromVersion: true,
+                status: 'available',
+              },
+              effectiveConfig
+            );
+      ops.push(
+        ProjectSaleUnitModel.create({
+          id,
+          builderId: params.builderId,
+          projectId: params.projectId,
+          unitCode: item.unitCode,
+          title: item.title,
+          floorNumber: item.floorNumber,
+          areaSqm: item.areaSqm,
+          shareEquivalent: item.shareEquivalent,
+          fixedPrice: computedPrice,
+          autoPriceFromVersion: isAuto,
+          status: item.status === 'reserved' ? 'reserved' : 'available',
+          buyerId: null,
+          soldDateJalali: '',
+          notes: item.notes,
+        })
+      );
+    }
+  }
+
+  let nextTotalShares = effectiveConfig.totalShares;
+  if (params.syncTotalShares) {
+    const sumFromAllUnits =
+      Array.from(updatedUnitShareMap.values()).reduce((a, b) => a + b, 0) +
+      newAddedShares;
+    const activeOrders = orderDocs.map(serializeShareOrder);
+    const currentSummary = computeProjectSalesSummary({
+      project,
+      config: effectiveConfig,
+      units: existingDocs.map(serializeSaleUnit),
+      orders: activeOrders,
+      waitlist: [],
+      buyers: [],
+      latestVersion,
+    });
+    if (sumFromAllUnits < currentSummary.totalSharesSold) {
+      throw new SalesConflictError(
+        `مجموع سهام واحدها (${sumFromAllUnits}) نمی‌تواند کمتر از سهام فروخته‌شده فعلی (${currentSummary.totalSharesSold}) باشد.`
+      );
+    }
+    nextTotalShares = Math.max(1, sumFromAllUnits);
+  }
+
+  await Promise.all(ops);
+
+  if (params.syncTotalShares) {
+    if (configDoc) {
+      await ProjectSaleConfigModel.updateOne(
+        { builderId: params.builderId, projectId: params.projectId },
+        { $set: { totalShares: nextTotalShares } }
+      );
+    } else {
+      const cfgId = await getNextSequence('project_sale_configs');
+      await ProjectSaleConfigModel.create({
+        id: cfgId,
+        builderId: params.builderId,
+        projectId: params.projectId,
+        salesEnabled: effectiveConfig.salesEnabled,
+        totalShares: nextTotalShares,
+        shareUnitPrice: effectiveConfig.shareUnitPrice,
+        interestPercent: effectiveConfig.interestPercent,
+        followLatestVersion: effectiveConfig.followLatestVersion !== false,
+        defaultUnitAreaSqm: effectiveConfig.defaultUnitAreaSqm,
+        floorPrices: effectiveConfig.floorPrices,
+        notes: '',
+      });
+    }
+  }
+
+  const freshUnits = await ProjectSaleUnitModel.find({
+    builderId: params.builderId,
+    projectId: params.projectId,
+  })
+    .sort({ floorNumber: 1, id: 1 })
+    .lean();
+
+  return {
+    units: freshUnits.map(serializeSaleUnit),
+    totalShares: nextTotalShares,
+  };
+}
+
+export async function createProjectSaleUnit(params: {
+  builderId: number;
+  projectId: number;
+  rawInput: Record<string, unknown>;
+}): Promise<ProjectSaleUnit> {
+  await connectToDatabase();
+  const project = await requireBuilderProject(params.builderId, params.projectId);
+  const validated = validateSaleUnitInput(params.rawInput);
+  if (!validated.valid || !validated.data) {
+    throw new SalesValidationError(
+      validated.error ?? 'اطلاعات واحد معتبر نیست.'
+    );
+  }
+
+  const [configDoc, latestVersionsMap] = await Promise.all([
+    ProjectSaleConfigModel.findOne({
+      builderId: params.builderId,
+      projectId: params.projectId,
+    }).lean(),
+    getLatestPricingVersionsByProjectIds([params.projectId]),
+  ]);
+  const effectiveConfig = resolveEffectiveProjectSaleConfig(
+    project,
+    configDoc ? serializeSaleConfig(configDoc) : null,
+    params.builderId,
+    latestVersionsMap.get(params.projectId) ?? null
+  );
+
+  const isAuto =
+    typeof validated.data.autoPriceFromVersion === 'boolean'
+      ? validated.data.autoPriceFromVersion
+      : validated.data.fixedPrice <= 0;
+
+  const computedPrice =
+    validated.data.fixedPrice > 0
+      ? validated.data.fixedPrice
+      : getUnitEffectivePrice(
+          {
+            fixedPrice: 0,
+            areaSqm: validated.data.areaSqm,
+            floorNumber: validated.data.floorNumber,
+            autoPriceFromVersion: true,
+            status: 'available',
+          },
+          effectiveConfig
+        );
+
+  const id = await getNextSequence('project_sale_units');
+  const created = await ProjectSaleUnitModel.create({
+    id,
+    builderId: params.builderId,
+    projectId: params.projectId,
+    unitCode: validated.data.unitCode,
+    title: validated.data.title,
+    floorNumber: validated.data.floorNumber,
+    areaSqm: validated.data.areaSqm,
+    shareEquivalent: validated.data.shareEquivalent,
+    fixedPrice: computedPrice,
+    autoPriceFromVersion: isAuto,
+    status: validated.data.status === 'reserved' ? 'reserved' : 'available',
+    buyerId: null,
+    soldDateJalali: '',
+    notes: validated.data.notes,
+  });
+
+  return serializeSaleUnit(created.toObject());
+}
+
+export async function updateProjectSaleUnit(params: {
+  builderId: number;
+  projectId: number;
+  unitId: number;
+  rawInput: Record<string, unknown>;
+}): Promise<ProjectSaleUnit> {
+  await connectToDatabase();
+  const project = await requireBuilderProject(params.builderId, params.projectId);
+
+  const existing = await ProjectSaleUnitModel.findOne({
+    builderId: params.builderId,
+    projectId: params.projectId,
+    id: params.unitId,
+  }).lean();
+  if (!existing) {
+    throw new SalesNotFoundError('واحد موردنظر یافت نشد.');
+  }
+
+  const validated = validateSaleUnitInput(params.rawInput);
+  if (!validated.valid || !validated.data) {
+    throw new SalesValidationError(
+      validated.error ?? 'اطلاعات واحد معتبر نیست.'
+    );
+  }
+
+  if (existing.status === 'sold') {
+    throw new SalesConflictError(
+      'واحد فروخته‌شده را نمی‌توان مستقیماً تغییر وضعیت یا متراژ داد؛ ابتدا قرارداد فروش آن را مدیریت کنید.'
+    );
+  }
+
+  const activeUnitShareOrders = await ProjectShareOrderModel.find({
+    builderId: params.builderId,
+    projectId: params.projectId,
+    unitId: params.unitId,
+    saleType: 'share',
+    status: 'active',
+  }).lean();
+  const soldSharesOnUnit = activeUnitShareOrders.reduce(
+    (sum, o) => sum + (o.sharesCount || 0),
+    0
+  );
+  if (soldSharesOnUnit > 0 && validated.data.shareEquivalent < soldSharesOnUnit) {
+    throw new SalesConflictError(
+      `برای «${existing.title}» تاکنون ${soldSharesOnUnit} سهم فروخته شده است؛ سهام معادل نمی‌تواند کمتر از این مقدار باشد.`
+    );
+  }
+
+  const [configDoc, latestVersionsMap] = await Promise.all([
+    ProjectSaleConfigModel.findOne({
+      builderId: params.builderId,
+      projectId: params.projectId,
+    }).lean(),
+    getLatestPricingVersionsByProjectIds([params.projectId]),
+  ]);
+  const effectiveConfig = resolveEffectiveProjectSaleConfig(
+    project,
+    configDoc ? serializeSaleConfig(configDoc) : null,
+    params.builderId,
+    latestVersionsMap.get(params.projectId) ?? null
+  );
+
+  const nextStatus =
+    validated.data.status === 'reserved' ? 'reserved' : 'available';
+
+  const isAuto =
+    typeof validated.data.autoPriceFromVersion === 'boolean'
+      ? validated.data.autoPriceFromVersion
+      : Boolean(existing.autoPriceFromVersion);
+
+  const computedPrice =
+    validated.data.fixedPrice > 0
+      ? validated.data.fixedPrice
+      : getUnitEffectivePrice(
+          {
+            fixedPrice: 0,
+            areaSqm: validated.data.areaSqm,
+            floorNumber: validated.data.floorNumber,
+            autoPriceFromVersion: true,
+            status: nextStatus,
+          },
+          effectiveConfig
+        );
+
+  const updated = await ProjectSaleUnitModel.findOneAndUpdate(
+    {
+      builderId: params.builderId,
+      projectId: params.projectId,
+      id: params.unitId,
+    },
+    {
+      $set: {
+        unitCode: validated.data.unitCode,
+        title: validated.data.title,
+        floorNumber: validated.data.floorNumber,
+        areaSqm: validated.data.areaSqm,
+        shareEquivalent: validated.data.shareEquivalent,
+        fixedPrice: computedPrice,
+        autoPriceFromVersion: isAuto,
+        status: nextStatus,
+        notes: validated.data.notes,
+      },
+    },
+    { returnDocument: 'after' }
+  ).lean();
+
+  if (!updated) {
+    throw new SalesNotFoundError('واحد موردنظر یافت نشد.');
+  }
+  return serializeSaleUnit(updated);
+}
+
+export async function deleteProjectSaleUnit(params: {
+  builderId: number;
+  projectId: number;
+  unitId: number;
+}): Promise<void> {
+  await connectToDatabase();
+  const unit = await ProjectSaleUnitModel.findOne({
+    builderId: params.builderId,
+    projectId: params.projectId,
+    id: params.unitId,
+  }).lean();
+  if (!unit) {
+    throw new SalesNotFoundError('واحد موردنظر یافت نشد.');
+  }
+  if (unit.status === 'sold') {
+    throw new SalesConflictError(
+      'واحد فروخته‌شده قابل حذف نیست. ابتدا سفارش فروش مرتبط را لغو کنید.'
+    );
+  }
+  const activeOrder = await ProjectShareOrderModel.findOne({
+    builderId: params.builderId,
+    projectId: params.projectId,
+    unitId: params.unitId,
+    status: 'active',
+  }).lean();
+  if (activeOrder) {
+    throw new SalesConflictError('برای این واحد قرارداد فروش فعال ثبت شده است.');
+  }
+
+  await ProjectSaleUnitModel.deleteOne({
+    builderId: params.builderId,
+    projectId: params.projectId,
+    id: params.unitId,
+  });
+}
+
+async function resolveOrCreateBuyer(params: {
+  builderId: number;
+  buyerId?: number | null;
+  counterpartyId?: number | null;
+  fallbackPhone?: string | null;
+  buyerInput?: Record<string, unknown> | null;
+}): Promise<ProjectBuyerAccount> {
+  if (typeof params.counterpartyId === 'number' && params.counterpartyId > 0) {
+    const cp = await CounterpartyModel.findOne({
+      userId: params.builderId,
+      id: params.counterpartyId,
+    }).lean();
+    if (!cp) {
+      throw new SalesNotFoundError('طرف‌حساب انتخاب‌شده یافت نشد.');
+    }
+
+    const rawPhone =
+      (cp.phone && cp.phone.trim()) ||
+      (typeof params.fallbackPhone === 'string'
+        ? params.fallbackPhone.trim()
+        : '');
+    const normalizedPhone = normalizePhoneNumber(rawPhone);
+    if (!/^\d{8,15}$/.test(normalizedPhone)) {
+      throw new SalesValidationError(
+        `برای «${cp.fullName}» شماره تماس معتبری ثبت نشده است. لطفاً شماره تماس را وارد کنید.`
+      );
+    }
+
+    if (!cp.phone || normalizePhoneNumber(cp.phone) !== normalizedPhone) {
+      await CounterpartyModel.updateOne(
+        { userId: params.builderId, id: cp.id },
+        { $set: { phone: normalizedPhone } }
+      ).catch(() => {});
+      cp.phone = normalizedPhone;
+    }
+
+    const existingByCp = await ProjectBuyerAccountModel.findOne({
+      builderId: params.builderId,
+      counterpartyId: cp.id,
+    }).lean();
+    if (existingByCp) {
+      const updated = await ProjectBuyerAccountModel.findOneAndUpdate(
+        { builderId: params.builderId, id: existingByCp.id },
+        {
+          $set: {
+            fullName: cp.fullName,
+            phone: normalizedPhone,
+            birthdayJalali: cp.birthdayJalali ?? existingByCp.birthdayJalali ?? '',
+            address: cp.address ?? existingByCp.address ?? '',
+            nationalId: cp.nationalId ?? existingByCp.nationalId ?? '',
+            notes: cp.description || existingByCp.notes || '',
+          },
+        },
+        { returnDocument: 'after' }
+      ).lean();
+      return serializeBuyerAccount(updated ?? existingByCp, cp);
+    }
+
+    const existingByPhone = await ProjectBuyerAccountModel.findOne({
+      builderId: params.builderId,
+      phone: normalizedPhone,
+    }).lean();
+    if (existingByPhone) {
+      const updated = await ProjectBuyerAccountModel.findOneAndUpdate(
+        { builderId: params.builderId, id: existingByPhone.id },
+        {
+          $set: {
+            counterpartyId: cp.id,
+            fullName: cp.fullName,
+            birthdayJalali: cp.birthdayJalali ?? existingByPhone.birthdayJalali ?? '',
+            address: cp.address ?? existingByPhone.address ?? '',
+            nationalId: cp.nationalId ?? existingByPhone.nationalId ?? '',
+            notes: cp.description || existingByPhone.notes || '',
+          },
+        },
+        { returnDocument: 'after' }
+      ).lean();
+      return serializeBuyerAccount(updated ?? existingByPhone, cp);
+    }
+
+    const id = await getNextSequence('project_buyer_accounts');
+    const created = await ProjectBuyerAccountModel.create({
+      id,
+      builderId: params.builderId,
+      counterpartyId: cp.id,
+      fullName: cp.fullName,
+      phone: normalizedPhone,
+      birthdayJalali: cp.birthdayJalali ?? '',
+      address: cp.address ?? '',
+      nationalId: cp.nationalId ?? '',
+      notes: cp.description ?? '',
+    });
+    return serializeBuyerAccount(created.toObject(), cp);
+  }
+
+  if (typeof params.buyerId === 'number' && params.buyerId > 0) {
+    const existingById = await ProjectBuyerAccountModel.findOne({
+      builderId: params.builderId,
+      id: params.buyerId,
+    }).lean();
+    if (!existingById) {
+      throw new SalesNotFoundError('حساب خریدار انتخاب‌شده یافت نشد.');
+    }
+    const linkedCp = existingById.counterpartyId
+      ? await CounterpartyModel.findOne({
+          userId: params.builderId,
+          id: existingById.counterpartyId,
+        }).lean()
+      : null;
+    return serializeBuyerAccount(existingById, linkedCp);
+  }
+
+  if (!params.buyerInput) {
+    throw new SalesValidationError(
+      'انتخاب طرف‌حساب یا وارد کردن نام کامل و شماره تماس الزامی است.'
+    );
+  }
+
+  const validated = validateBuyerInput(params.buyerInput);
+  if (!validated.valid || !validated.data) {
+    throw new SalesValidationError(
+      validated.error ?? 'اطلاعات خریدار معتبر نیست.'
+    );
+  }
+
+  const existingByPhone = await ProjectBuyerAccountModel.findOne({
+    builderId: params.builderId,
+    phone: validated.data.phone,
+  }).lean();
+  if (existingByPhone) {
+    if (
+      validated.data.fullName &&
+      validated.data.fullName !== existingByPhone.fullName
+    ) {
+      const updated = await ProjectBuyerAccountModel.findOneAndUpdate(
+        { builderId: params.builderId, id: existingByPhone.id },
+        {
+          $set: {
+            fullName: validated.data.fullName,
+            birthdayJalali: validated.data.birthdayJalali || existingByPhone.birthdayJalali,
+            address: validated.data.address || existingByPhone.address,
+            nationalId: validated.data.nationalId || existingByPhone.nationalId,
+            notes: validated.data.notes || existingByPhone.notes,
+          },
+        },
+        { returnDocument: 'after' }
+      ).lean();
+      if (updated) {
+        if (updated.counterpartyId) {
+          await CounterpartyModel.updateOne(
+            { userId: params.builderId, id: updated.counterpartyId },
+            {
+              $set: {
+                fullName: updated.fullName,
+                birthdayJalali: updated.birthdayJalali,
+                address: updated.address,
+                nationalId: updated.nationalId,
+                description: updated.notes,
+              },
+            }
+          ).catch(() => {});
+        }
+        return serializeBuyerAccount(updated);
+      }
+    }
+    return serializeBuyerAccount(existingByPhone);
+  }
+
+  // Ensure default [32mخریدار[0m category exists in CounterpartyCategory
+  let buyerCategory = await CounterpartyCategoryModel.findOne({
+    userId: params.builderId,
+    name: DEFAULT_BUYER_CATEGORY_NAME,
+  }).lean();
+
+  if (!buyerCategory) {
+    const catSeq = await getNextSequence('counterpartyCategories');
+    buyerCategory = await CounterpartyCategoryModel.create({
+      id: catSeq,
+      userId: params.builderId,
+      name: DEFAULT_BUYER_CATEGORY_NAME,
+      description: 'خریداران و سهامداران پروژه‌های ساختمانی',
+    });
+  }
+
+  // Check if counterparty with this phone already exists
+  let counterparty = await CounterpartyModel.findOne({
+    userId: params.builderId,
+    phone: validated.data.phone,
+  }).lean();
+
+  if (!counterparty) {
+    const cpSeq = await getNextSequence('counterparties');
+    counterparty = await CounterpartyModel.create({
+      id: cpSeq,
+      userId: params.builderId,
+      fullName: validated.data.fullName,
+      phone: validated.data.phone,
+      birthdayJalali: validated.data.birthdayJalali,
+      address: validated.data.address,
+      nationalId: validated.data.nationalId,
+      description: validated.data.notes,
+      categoryId: buyerCategory.id,
+      categoryName: buyerCategory.name,
+    });
+  }
+
+  const id = await getNextSequence('project_buyer_accounts');
+  try {
+    const created = await ProjectBuyerAccountModel.create({
+      id,
+      builderId: params.builderId,
+      counterpartyId: counterparty.id,
+      fullName: validated.data.fullName,
+      phone: validated.data.phone,
+      birthdayJalali: validated.data.birthdayJalali,
+      address: validated.data.address,
+      nationalId: validated.data.nationalId,
+      notes: validated.data.notes,
+    });
+    return serializeBuyerAccount(created.toObject());
+  } catch (error: unknown) {
+    if (
+      error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      (error as { code?: number }).code === 11000
+    ) {
+      const raceFound = await ProjectBuyerAccountModel.findOne({
+        builderId: params.builderId,
+        phone: validated.data.phone,
+      }).lean();
+      if (raceFound) return serializeBuyerAccount(raceFound);
+    }
+    throw error;
+  }
+}
+
+export async function createBuyerAccount(
+  builderId: number,
+  rawInput: Record<string, unknown>
+): Promise<ProjectBuyerAccount> {
+  await connectToDatabase();
+  const validated = validateBuyerInput(rawInput);
+  if (!validated.valid || !validated.data) {
+    throw new SalesValidationError(
+      validated.error ?? 'اطلاعات خریدار معتبر نیست.'
+    );
+  }
+
+  const conflict = await ProjectBuyerAccountModel.findOne({
+    builderId,
+    phone: validated.data.phone,
+  }).lean();
+  if (conflict) {
+    throw new SalesConflictError(
+      `حساب کاربری با شماره تماس ${validated.data.phone} (${conflict.fullName}) از قبل وجود دارد.`
+    );
+  }
+
+  let buyerCategory = await CounterpartyCategoryModel.findOne({
+    userId: builderId,
+    name: DEFAULT_BUYER_CATEGORY_NAME,
+  }).lean();
+
+  if (!buyerCategory) {
+    const catSeq = await getNextSequence('counterpartyCategories');
+    buyerCategory = await CounterpartyCategoryModel.create({
+      id: catSeq,
+      userId: builderId,
+      name: DEFAULT_BUYER_CATEGORY_NAME,
+      description: 'خریداران و سهامداران پروژه‌های ساختمانی',
+    });
+  }
+
+  let counterparty = await CounterpartyModel.findOne({
+    userId: builderId,
+    phone: validated.data.phone,
+  }).lean();
+
+  if (!counterparty) {
+    const cpSeq = await getNextSequence('counterparties');
+    counterparty = await CounterpartyModel.create({
+      id: cpSeq,
+      userId: builderId,
+      fullName: validated.data.fullName,
+      phone: validated.data.phone,
+      birthdayJalali: validated.data.birthdayJalali,
+      address: validated.data.address,
+      nationalId: validated.data.nationalId,
+      description: validated.data.notes,
+      categoryId: buyerCategory.id,
+      categoryName: buyerCategory.name,
+    });
+  }
+
+  const id = await getNextSequence('project_buyer_accounts');
+  const created = await ProjectBuyerAccountModel.create({
+    id,
+    builderId,
+    counterpartyId: counterparty.id,
+    fullName: validated.data.fullName,
+    phone: validated.data.phone,
+    birthdayJalali: validated.data.birthdayJalali,
+    address: validated.data.address,
+    nationalId: validated.data.nationalId,
+    notes: validated.data.notes,
+  });
+  return serializeBuyerAccount(created.toObject());
+}
+
+export async function updateBuyerAccount(
+  builderId: number,
+  buyerId: number,
+  rawInput: Record<string, unknown>
+): Promise<ProjectBuyerAccount> {
+  await connectToDatabase();
+  const validated = validateBuyerInput(rawInput);
+  if (!validated.valid || !validated.data) {
+    throw new SalesValidationError(
+      validated.error ?? 'اطلاعات خریدار معتبر نیست.'
+    );
+  }
+
+  const conflict = await ProjectBuyerAccountModel.findOne({
+    builderId,
+    phone: validated.data.phone,
+    id: { $ne: buyerId },
+  }).lean();
+  if (conflict) {
+    throw new SalesConflictError(
+      `شماره تماس ${validated.data.phone} متعلق به حساب «${conflict.fullName}» است.`
+    );
+  }
+
+  const existingBuyer = await ProjectBuyerAccountModel.findOne({
+    builderId,
+    id: buyerId,
+  }).lean();
+
+  const updated = await ProjectBuyerAccountModel.findOneAndUpdate(
+    { builderId, id: buyerId },
+    {
+      $set: {
+        fullName: validated.data.fullName,
+        phone: validated.data.phone,
+        birthdayJalali: validated.data.birthdayJalali,
+        address: validated.data.address,
+        nationalId: validated.data.nationalId,
+        notes: validated.data.notes,
+      },
+    },
+    { returnDocument: 'after' }
+  ).lean();
+
+  if (!updated) {
+    throw new SalesNotFoundError('حساب خریدار یافت نشد.');
+  }
+
+  if (updated.counterpartyId) {
+    await CounterpartyModel.updateOne(
+      { userId: builderId, id: updated.counterpartyId },
+      {
+        $set: {
+          fullName: validated.data.fullName,
+          phone: validated.data.phone,
+          birthdayJalali: validated.data.birthdayJalali,
+          address: validated.data.address,
+          nationalId: validated.data.nationalId,
+          description: validated.data.notes,
+        },
+      }
+    ).catch(() => {});
+  } else if (existingBuyer) {
+    let buyerCategory = await CounterpartyCategoryModel.findOne({
+      userId: builderId,
+      name: DEFAULT_BUYER_CATEGORY_NAME,
+    }).lean();
+    if (!buyerCategory) {
+      const catSeq = await getNextSequence('counterpartyCategories');
+      buyerCategory = await CounterpartyCategoryModel.create({
+        id: catSeq,
+        userId: builderId,
+        name: DEFAULT_BUYER_CATEGORY_NAME,
+        description: 'خریداران و سهامداران پروژه‌های ساختمانی',
+      });
+    }
+    const cpSeq = await getNextSequence('counterparties');
+    const createdCp = await CounterpartyModel.create({
+      id: cpSeq,
+      userId: builderId,
+      fullName: validated.data.fullName,
+      phone: validated.data.phone,
+      birthdayJalali: validated.data.birthdayJalali,
+      address: validated.data.address,
+      nationalId: validated.data.nationalId,
+      description: validated.data.notes,
+      categoryId: buyerCategory.id,
+      categoryName: buyerCategory.name,
+    });
+    await ProjectBuyerAccountModel.updateOne(
+      { builderId, id: buyerId },
+      { $set: { counterpartyId: createdCp.id } }
+    );
+  }
+
+  await Promise.all([
+    ProjectShareOrderModel.updateMany(
+      { builderId, buyerId },
+      {
+        $set: {
+          buyerName: validated.data.fullName,
+          buyerPhone: validated.data.phone,
+        },
+      }
+    ),
+    ProjectWaitlistEntryModel.updateMany(
+      { builderId, buyerId },
+      {
+        $set: {
+          buyerName: validated.data.fullName,
+          buyerPhone: validated.data.phone,
+        },
+      }
+    ),
+  ]);
+
+  return serializeBuyerAccount(updated);
+}
+
+export async function createProjectSaleOrder(params: {
+  builderId: number;
+  projectId: number;
+  rawInput: Record<string, unknown>;
+  buyerId?: number | null;
+  counterpartyId?: number | null;
+  fallbackPhone?: string | null;
+  buyerInput?: Record<string, unknown> | null;
+  waitlistEntryId?: number | null;
+}): Promise<{
+  order: ProjectSaleOrder;
+  buyer: ProjectBuyerAccount;
+  unit: ProjectSaleUnit | null;
+  waitlistEntry: ProjectWaitlistEntry | null;
+}> {
+  await connectToDatabase();
+  const project = await requireBuilderProject(params.builderId, params.projectId);
+
+  const validatedOrder = validateSaleOrderInput(params.rawInput);
+  if (!validatedOrder.valid || !validatedOrder.data) {
+    throw new SalesValidationError(
+      validatedOrder.error ?? 'اطلاعات ثبت فروش معتبر نیست.'
+    );
+  }
+
+  const buyer = await resolveOrCreateBuyer({
+    builderId: params.builderId,
+    buyerId: params.buyerId,
+    counterpartyId: params.counterpartyId,
+    fallbackPhone: params.fallbackPhone,
+    buyerInput: params.buyerInput,
+  });
+
+  const [configDoc, unitDocs, orderDocs, latestVersionsMap] = await Promise.all([
+    ProjectSaleConfigModel.findOne({
+      builderId: params.builderId,
+      projectId: params.projectId,
+    }).lean(),
+    ProjectSaleUnitModel.find({
+      builderId: params.builderId,
+      projectId: params.projectId,
+    }).lean(),
+    ProjectShareOrderModel.find({
+      builderId: params.builderId,
+      projectId: params.projectId,
+    }).lean(),
+    getLatestPricingVersionsByProjectIds([params.projectId]),
+  ]);
+
+  const latestVersion = latestVersionsMap.get(params.projectId) ?? null;
+
+  const effectiveConfig = resolveEffectiveProjectSaleConfig(
+    project,
+    configDoc ? serializeSaleConfig(configDoc) : null,
+    params.builderId,
+    latestVersion
+  );
+
+  const summary = computeProjectSalesSummary({
+    project,
+    config: effectiveConfig,
+    units: unitDocs.map(serializeSaleUnit),
+    orders: orderDocs.map(serializeShareOrder),
+    waitlist: [],
+    buyers: [buyer],
+    latestVersion,
+  });
+
+  const orderData = validatedOrder.data;
+  let sharesCount = orderData.sharesCount;
+  let unitId: number | null = null;
+  let unitTitle = '';
+  let floorNumber: number | null = null;
+  let unitPriceApplied = 0;
+  let totalAmount = 0;
+  let updatedUnit: ProjectSaleUnit | null = null;
+
+  let finalPaymentSteps = orderData.paymentSteps;
+  let finalPaidAmount = orderData.paidAmount;
+  let finalPaymentStatus = orderData.paymentStatus;
+
+  if (orderData.saleType === 'share') {
+    const targetUnitDoc =
+      orderData.unitId !== null
+        ? unitDocs.find((u) => u.id === orderData.unitId)
+        : undefined;
+    if (orderData.unitId !== null && !targetUnitDoc) {
+      throw new SalesNotFoundError('واحد انتخاب‌شده برای فروش سهم یافت نشد.');
+    }
+
+    const capCheck = checkUnitShareOrderCapacity({
+      requestedShares: orderData.sharesCount,
+      unit: targetUnitDoc ? serializeSaleUnit(targetUnitDoc) : null,
+      projectUnitsCount: unitDocs.length,
+      summary,
+    });
+    if (!capCheck.ok) {
+      throw new SalesConflictError(capCheck.error ?? 'ظرفیت سهام کافی نیست.');
+    }
+
+    if (targetUnitDoc) {
+      unitId = targetUnitDoc.id;
+      unitTitle = targetUnitDoc.title;
+      floorNumber = targetUnitDoc.floorNumber;
+    }
+
+    const defaultShareSalePrice = applyInterestPercent(
+      effectiveConfig.shareUnitPrice,
+      effectiveConfig.interestPercent
+    );
+    unitPriceApplied =
+      orderData.unitPriceApplied !== null
+        ? orderData.unitPriceApplied
+        : defaultShareSalePrice;
+    totalAmount = Math.round(sharesCount * unitPriceApplied);
+
+    if (finalPaymentSteps.length > 0) {
+      const checkedSteps = validatePaymentStepsInput(
+        finalPaymentSteps,
+        totalAmount
+      );
+      if (!checkedSteps.valid || !checkedSteps.steps || !checkedSteps.summary) {
+        throw new SalesValidationError(
+          checkedSteps.error ?? 'مراحل پرداخت با مبلغ کل قرارداد مطابقت ندارد.'
+        );
+      }
+      finalPaymentSteps = checkedSteps.steps;
+      finalPaidAmount = checkedSteps.summary.paidAmount;
+      finalPaymentStatus = checkedSteps.summary.paymentStatus;
+    }
+  } else {
+    const targetUnitDoc = unitDocs.find((u) => u.id === orderData.unitId);
+    if (!targetUnitDoc) {
+      throw new SalesNotFoundError('واحد انتخاب‌شده در این پروژه یافت نشد.');
+    }
+    const targetUnit = serializeSaleUnit(targetUnitDoc);
+    const eligibility = checkUnitSaleEligibility({
+      unit: targetUnit,
+      summary,
+    });
+    if (!eligibility.ok) {
+      throw new SalesConflictError(
+        eligibility.error ?? 'امکان فروش این واحد وجود ندارد.'
+      );
+    }
+
+    const baseUnitCost = getUnitEffectivePrice(targetUnit, effectiveConfig);
+    const defaultUnitSalePrice = applyInterestPercent(
+      baseUnitCost,
+      effectiveConfig.interestPercent
+    );
+    unitPriceApplied =
+      orderData.unitPriceApplied !== null
+        ? orderData.unitPriceApplied
+        : defaultUnitSalePrice;
+    totalAmount = unitPriceApplied;
+
+    if (finalPaymentSteps.length > 0) {
+      const checkedSteps = validatePaymentStepsInput(
+        finalPaymentSteps,
+        totalAmount
+      );
+      if (!checkedSteps.valid || !checkedSteps.steps || !checkedSteps.summary) {
+        throw new SalesValidationError(
+          checkedSteps.error ?? 'مراحل پرداخت با مبلغ کل قرارداد مطابقت ندارد.'
+        );
+      }
+      finalPaymentSteps = checkedSteps.steps;
+      finalPaidAmount = checkedSteps.summary.paidAmount;
+      finalPaymentStatus = checkedSteps.summary.paymentStatus;
+    }
+
+    const previousUnitStatus = targetUnitDoc.status;
+    const lockedUnit = await ProjectSaleUnitModel.findOneAndUpdate(
+      {
+        builderId: params.builderId,
+        projectId: params.projectId,
+        id: targetUnit.id,
+        status: { $ne: 'sold' },
+      },
+      {
+        $set: {
+          status: 'sold',
+          buyerId: buyer.id,
+          soldDateJalali: orderData.saleDateJalali,
+        },
+      },
+      { returnDocument: 'after' }
+    ).lean();
+
+    if (!lockedUnit) {
+      throw new SalesConflictError(
+        'این واحد هم‌اکنون توسط درخواست دیگری فروخته شده است.'
+      );
+    }
+
+    const concurrentShareSale = await ProjectShareOrderModel.exists({
+      builderId: params.builderId,
+      projectId: params.projectId,
+      unitId: targetUnit.id,
+      saleType: 'share',
+      status: 'active',
+    });
+    if (concurrentShareSale) {
+      await ProjectSaleUnitModel.updateOne(
+        {
+          builderId: params.builderId,
+          projectId: params.projectId,
+          id: targetUnit.id,
+        },
+        {
+          $set: {
+            status: previousUnitStatus,
+            buyerId: null,
+            soldDateJalali: '',
+          },
+        }
+      );
+      throw new SalesConflictError(
+        `برای «${targetUnit.title}» قبلاً فروش سهمی ثبت شده است و امکان فروش یکجای آن وجود ندارد.`
+      );
+    }
+
+    updatedUnit = serializeSaleUnit(lockedUnit);
+    sharesCount = targetUnit.shareEquivalent;
+    unitId = targetUnit.id;
+    unitTitle = targetUnit.title;
+    floorNumber = targetUnit.floorNumber;
+  }
+
+  const orderId = await getNextSequence('project_share_orders');
+  const createdOrder = await ProjectShareOrderModel.create({
+    id: orderId,
+    builderId: params.builderId,
+    projectId: params.projectId,
+    buyerId: buyer.id,
+    buyerName: buyer.fullName,
+    buyerPhone: buyer.phone,
+    saleType: orderData.saleType,
+    sharesCount,
+    unitId,
+    unitTitle,
+    floorNumber,
+    unitPriceApplied,
+    totalAmount,
+    paidAmount: finalPaidAmount,
+    paymentStatus: finalPaymentStatus,
+    paymentSteps: finalPaymentSteps,
+    saleDateJalali: orderData.saleDateJalali,
+    status: 'active',
+    notes: orderData.notes,
+  });
+
+  if (orderData.saleType === 'share' && unitId !== null) {
+    const [freshUnit, freshUnitShareOrders] = await Promise.all([
+      ProjectSaleUnitModel.findOne({
+        builderId: params.builderId,
+        projectId: params.projectId,
+        id: unitId,
+      }).lean(),
+      ProjectShareOrderModel.find({
+        builderId: params.builderId,
+        projectId: params.projectId,
+        unitId,
+        saleType: 'share',
+        status: 'active',
+      }).lean(),
+    ]);
+    const freshUnitSum = freshUnitShareOrders.reduce(
+      (sum, o) => sum + (o.sharesCount || 0),
+      0
+    );
+    if (
+      freshUnit &&
+      (freshUnit.status === 'sold' || freshUnitSum > freshUnit.shareEquivalent)
+    ) {
+      await ProjectShareOrderModel.deleteOne({ id: orderId });
+      throw new SalesConflictError(
+        freshUnit.status === 'sold'
+          ? `«${freshUnit.title}» هم‌اکنون به‌صورت کامل فروخته شده است.`
+          : `ظرفیت سهام باقی‌مانده «${freshUnit.title}» تکمیل شده است.`
+      );
+    }
+  }
+
+  let updatedWaitlistEntry: ProjectWaitlistEntry | null = null;
+  if (
+    typeof params.waitlistEntryId === 'number' &&
+    params.waitlistEntryId > 0
+  ) {
+    const wlDoc = await ProjectWaitlistEntryModel.findOneAndUpdate(
+      {
+        builderId: params.builderId,
+        projectId: params.projectId,
+        id: params.waitlistEntryId,
+      },
+      {
+        $set: {
+          status: 'converted',
+          convertedOrderId: orderId,
+        },
+      },
+      { returnDocument: 'after' }
+    ).lean();
+    if (wlDoc) {
+      updatedWaitlistEntry = serializeWaitlistEntry(wlDoc);
+    }
+  }
+
+  return {
+    order: serializeShareOrder(createdOrder.toObject()),
+    buyer,
+    unit: updatedUnit,
+    waitlistEntry: updatedWaitlistEntry,
+  };
+}
+
+export async function updateProjectSaleOrderPayment(params: {
+  builderId: number;
+  projectId: number;
+  orderId: number;
+  paidAmount: number;
+  paymentStatus: ProjectSalePaymentStatus;
+  paymentSteps?: unknown;
+  notes?: string;
+}): Promise<ProjectSaleOrder> {
+  await connectToDatabase();
+  const existing = await ProjectShareOrderModel.findOne({
+    builderId: params.builderId,
+    projectId: params.projectId,
+    id: params.orderId,
+  }).lean();
+  if (!existing) {
+    throw new SalesNotFoundError('قرارداد فروش موردنظر یافت نشد.');
+  }
+
+  const updateFields: Record<string, unknown> = {};
+
+  if (Array.isArray(params.paymentSteps)) {
+    if (params.paymentSteps.length > 0) {
+      const checked = validatePaymentStepsInput(
+        params.paymentSteps,
+        existing.totalAmount
+      );
+      if (!checked.valid || !checked.steps || !checked.summary) {
+        throw new SalesValidationError(
+          checked.error ?? 'اطلاعات مراحل پرداخت معتبر نیست.'
+        );
+      }
+      updateFields.paymentSteps = checked.steps;
+      updateFields.paidAmount = checked.summary.paidAmount;
+      updateFields.paymentStatus = checked.summary.paymentStatus;
+    } else {
+      if (!Number.isFinite(params.paidAmount) || params.paidAmount < 0) {
+        throw new SalesValidationError('مبلغ پرداخت‌شده نامعتبر است.');
+      }
+      updateFields.paymentSteps = [];
+      updateFields.paidAmount = Math.round(params.paidAmount);
+      updateFields.paymentStatus = params.paymentStatus;
+    }
+  } else {
+    if (!Number.isFinite(params.paidAmount) || params.paidAmount < 0) {
+      throw new SalesValidationError('مبلغ پرداخت‌شده نامعتبر است.');
+    }
+    updateFields.paidAmount = Math.round(params.paidAmount);
+    updateFields.paymentStatus = params.paymentStatus;
+  }
+
+  if (typeof params.notes === 'string') {
+    updateFields.notes = params.notes.trim().slice(0, 500);
+  }
+  const updated = await ProjectShareOrderModel.findOneAndUpdate(
+    {
+      builderId: params.builderId,
+      projectId: params.projectId,
+      id: params.orderId,
+    },
+    { $set: updateFields },
+    { returnDocument: 'after' }
+  ).lean();
+  if (!updated) {
+    throw new SalesNotFoundError('قرارداد فروش موردنظر یافت نشد.');
+  }
+  return serializeShareOrder(updated);
+}
+
+export async function completeProjectSaleOrderStep(params: {
+  builderId: number;
+  projectId: number;
+  orderId: number;
+  stepId: number;
+  paidDateJalali?: string;
+}): Promise<ProjectSaleOrder> {
+  await connectToDatabase();
+  const existing = await ProjectShareOrderModel.findOne({
+    builderId: params.builderId,
+    projectId: params.projectId,
+    id: params.orderId,
+  }).lean();
+  if (!existing) {
+    throw new SalesNotFoundError('قرارداد فروش موردنظر یافت نشد.');
+  }
+  if (existing.status === 'canceled') {
+    throw new SalesConflictError('قرارداد لغوشده قابل تغییر نیست.');
+  }
+
+  const serialized = serializeShareOrder(existing);
+  const steps = serialized.paymentSteps ?? [];
+  const targetIdx = steps.findIndex((s) => s.id === params.stepId);
+  if (targetIdx === -1) {
+    throw new SalesNotFoundError('مرحله پرداخت موردنظر یافت نشد.');
+  }
+
+  let effectiveDate = getTodayJalali();
+  if (params.paidDateJalali && params.paidDateJalali.trim()) {
+    const parsedDate = parseJalaliDate(params.paidDateJalali.trim());
+    if (!parsedDate.valid || !parsedDate.normalized) {
+      throw new SalesValidationError(
+        parsedDate.error || 'تاریخ پرداخت معتبر نیست.'
+      );
+    }
+    effectiveDate = parsedDate.normalized;
+  }
+
+  const nextSteps = steps.map((step, idx) =>
+    idx === targetIdx
+      ? {
+          ...step,
+          status: 'paid' as const,
+          paidAmount: step.amount,
+          paidDateJalali: effectiveDate,
+        }
+      : step
+  );
+
+  const summary = computeOrderPaymentSummaryFromSteps(
+    nextSteps,
+    serialized.totalAmount
+  );
+
+  const updated = await ProjectShareOrderModel.findOneAndUpdate(
+    {
+      builderId: params.builderId,
+      projectId: params.projectId,
+      id: params.orderId,
+    },
+    {
+      $set: {
+        paymentSteps: nextSteps,
+        paidAmount: summary.paidAmount,
+        paymentStatus: summary.paymentStatus,
+      },
+    },
+    { returnDocument: 'after' }
+  ).lean();
+
+  if (!updated) {
+    throw new SalesNotFoundError('قرارداد فروش موردنظر یافت نشد.');
+  }
+  return serializeShareOrder(updated);
+}
+
+export async function cancelProjectSaleOrder(params: {
+  builderId: number;
+  projectId: number;
+  orderId: number;
+}): Promise<{ order: ProjectSaleOrder; unit: ProjectSaleUnit | null }> {
+  await connectToDatabase();
+  const orderDoc = await ProjectShareOrderModel.findOne({
+    builderId: params.builderId,
+    projectId: params.projectId,
+    id: params.orderId,
+  }).lean();
+
+  if (!orderDoc) {
+    throw new SalesNotFoundError('قرارداد فروش موردنظر یافت نشد.');
+  }
+  if (orderDoc.status === 'canceled') {
+    return { order: serializeShareOrder(orderDoc), unit: null };
+  }
+
+  const updatedOrder = await ProjectShareOrderModel.findOneAndUpdate(
+    {
+      builderId: params.builderId,
+      projectId: params.projectId,
+      id: params.orderId,
+    },
+    { $set: { status: 'canceled' } },
+    { returnDocument: 'after' }
+  ).lean();
+
+  let revertedUnit: ProjectSaleUnit | null = null;
+  if (orderDoc.saleType === 'unit' && typeof orderDoc.unitId === 'number') {
+    const unitDoc = await ProjectSaleUnitModel.findOneAndUpdate(
+      {
+        builderId: params.builderId,
+        projectId: params.projectId,
+        id: orderDoc.unitId,
+      },
+      {
+        $set: {
+          status: 'available',
+          buyerId: null,
+          soldDateJalali: '',
+        },
+      },
+      { returnDocument: 'after' }
+    ).lean();
+    if (unitDoc) {
+      revertedUnit = serializeSaleUnit(unitDoc);
+    }
+  }
+
+  return {
+    order: serializeShareOrder(updatedOrder ?? orderDoc),
+    unit: revertedUnit,
+  };
+}
+
+export async function createWaitlistEntry(params: {
+  builderId: number;
+  projectId: number;
+  rawInput: Record<string, unknown>;
+  buyerId?: number | null;
+  counterpartyId?: number | null;
+  fallbackPhone?: string | null;
+  buyerInput?: Record<string, unknown> | null;
+}): Promise<{ entry: ProjectWaitlistEntry; buyer: ProjectBuyerAccount }> {
+  await connectToDatabase();
+  await requireBuilderProject(params.builderId, params.projectId);
+
+  const validated = validateWaitlistInput(params.rawInput);
+  if (!validated.valid || !validated.data) {
+    throw new SalesValidationError(
+      validated.error ?? 'اطلاعات لیست انتظار معتبر نیست.'
+    );
+  }
+
+  const buyer = await resolveOrCreateBuyer({
+    builderId: params.builderId,
+    buyerId: params.buyerId,
+    counterpartyId: params.counterpartyId,
+    fallbackPhone: params.fallbackPhone,
+    buyerInput: params.buyerInput,
+  });
+
+  let preferredUnitTitle = '';
+  let preferredFloor = validated.data.preferredFloor;
+  if (validated.data.preferredUnitId !== null) {
+    const unitDoc = await ProjectSaleUnitModel.findOne({
+      builderId: params.builderId,
+      projectId: params.projectId,
+      id: validated.data.preferredUnitId,
+    }).lean();
+    if (unitDoc) {
+      preferredUnitTitle = unitDoc.title;
+      if (preferredFloor === null) {
+        preferredFloor = unitDoc.floorNumber;
+      }
+    }
+  }
+
+  const id = await getNextSequence('project_waitlist_entries');
+  const created = await ProjectWaitlistEntryModel.create({
+    id,
+    builderId: params.builderId,
+    projectId: params.projectId,
+    buyerId: buyer.id,
+    buyerName: buyer.fullName,
+    buyerPhone: buyer.phone,
+    interestType: validated.data.interestType,
+    requestedShares: validated.data.requestedShares,
+    preferredFloor,
+    preferredUnitId: validated.data.preferredUnitId,
+    preferredUnitTitle,
+    maxBudget: validated.data.maxBudget,
+    status: validated.data.status,
+    convertedOrderId: null,
+    requestedDateJalali: validated.data.requestedDateJalali,
+    notes: validated.data.notes,
+  });
+
+  return {
+    entry: serializeWaitlistEntry(created.toObject()),
+    buyer,
+  };
+}
+
+export async function updateWaitlistEntryStatus(params: {
+  builderId: number;
+  projectId: number;
+  entryId: number;
+  status: ProjectWaitlistStatus;
+  notes?: string;
+}): Promise<ProjectWaitlistEntry> {
+  await connectToDatabase();
+  const updateSet: Record<string, unknown> = {
+    status: params.status,
+  };
+  if (typeof params.notes === 'string') {
+    updateSet.notes = params.notes.trim().slice(0, 500);
+  }
+  const updated = await ProjectWaitlistEntryModel.findOneAndUpdate(
+    {
+      builderId: params.builderId,
+      projectId: params.projectId,
+      id: params.entryId,
+    },
+    { $set: updateSet },
+    { returnDocument: 'after' }
+  ).lean();
+  if (!updated) {
+    throw new SalesNotFoundError('رکورد لیست انتظار یافت نشد.');
+  }
+  return serializeWaitlistEntry(updated);
+}
+
+export async function deleteWaitlistEntry(params: {
+  builderId: number;
+  projectId: number;
+  entryId: number;
+}): Promise<boolean> {
+  await connectToDatabase();
+  const res = await ProjectWaitlistEntryModel.deleteOne({
+    builderId: params.builderId,
+    projectId: params.projectId,
+    id: params.entryId,
+  });
+  return res.deletedCount > 0;
+}
+
+export function mapSalesRepoError(
+  error: unknown
+): { status: number; message: string } | null {
+  if (error instanceof DatabaseConfigError) {
+    return { status: 500, message: error.message };
+  }
+  if (error instanceof SalesValidationError) {
+    return { status: 400, message: error.message };
+  }
+  if (error instanceof SalesConflictError) {
+    return { status: 409, message: error.message };
+  }
+  if (error instanceof SalesNotFoundError) {
+    return { status: 404, message: error.message };
+  }
+  return null;
+}

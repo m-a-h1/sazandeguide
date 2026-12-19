@@ -5,7 +5,7 @@ import { Sparkles, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import type { CategoryItem, ExpenseItem, ProjectCurrency } from '../types/app';
 import { getTodayJalali, normalizeDigits, parseJalaliDate } from '../utils/jalali';
-import { formatCurrencyValue, parseStrictNumericInput } from '../utils/pricing';
+import { parseStrictNumericInput } from '../utils/pricing';
 
 import {
   flattenCategoryTreePaths,
@@ -15,6 +15,7 @@ import {
   splitLegacySubcategoryPath,
 } from '../utils/categoryTree';
 import { HierarchicalCategoryPicker } from './HierarchicalCategoryPicker';
+import { PriceNumberInput } from './PriceNumberInput';
 
 interface ManualExpenseModalProps {
   open: boolean;
@@ -71,7 +72,6 @@ export function ManualExpenseModal({
 
   const cleanedCategoryPath = normalizeCategoryPath(categoryPath);
   const categoryName = cleanedCategoryPath[0] ?? categories[0]?.name ?? '';
-  const parsedPreviewAmount = parseStrictNumericInput(baseAmountRaw);
 
   const handleSuggestCategory = async () => {
     if (!title.trim()) {
@@ -254,20 +254,15 @@ export function ManualExpenseModal({
             >
               ۵. مبلغ پایه ({currency}) <span className="text-red-600">*</span>
             </label>
-            <input
+            <PriceNumberInput
               id="exp-amount"
-              type="text"
-              inputMode="numeric"
               value={baseAmountRaw}
-              onChange={(e) => setBaseAmountRaw(normalizeDigits(e.target.value))}
-              placeholder="مثال: ۱۸۰۱۰۰۵۸۵۰۱"
-              className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
+              onChange={setBaseAmountRaw}
+              currency={currency}
+              placeholder="18010058501"
+              captionPrefix="مبلغ خوانا:"
+              className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
             />
-            {parsedPreviewAmount !== null && (
-              <p className="mt-1 text-xs font-medium text-slate-600 tabular-nums">
-                مبلغ خوانا: {formatCurrencyValue(parsedPreviewAmount, currency)}
-              </p>
-            )}
           </div>
 
           <div className="flex items-center justify-end gap-3 border-t border-slate-200 pt-4">

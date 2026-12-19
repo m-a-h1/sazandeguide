@@ -24,6 +24,7 @@ import {
   PAYMENT_METHOD_OPTIONS,
   validateInvoicePaymentInput,
 } from '../utils/treasury';
+import { PriceNumberInput } from './PriceNumberInput';
 
 interface InvoicePaymentModalProps {
   open: boolean;
@@ -344,20 +345,15 @@ export function InvoicePaymentModal({
                   </button>
                 )}
               </div>
-              <input
+              <PriceNumberInput
                 id="pay-amount"
-                type="text"
-                inputMode="decimal"
+                allowDecimal
                 value={amountRaw}
-                onChange={(e) => setAmountRaw(normalizeDigits(e.target.value))}
-                placeholder="مثال: 150000000"
-                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none"
+                onChange={setAmountRaw}
+                currency={currency}
+                placeholder="150000000"
+                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none"
               />
-              {parsedAmount !== null && parsedAmount > 0 && (
-                <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
-                  {formatCurrencyValue(parsedAmount, currency)}
-                </p>
-              )}
             </div>
 
             <div>

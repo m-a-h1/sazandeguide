@@ -215,6 +215,7 @@ export type AppSection =
   | 'media'
   | 'shared_folders'
   | 'projects'
+  | 'project_sales'
   | 'properties'
   | 'reports'
   | 'admin_reports'
@@ -268,6 +269,10 @@ export interface Counterparty {
   id: number;
   userId: number;
   fullName: string;
+  phone: string;
+  birthdayJalali: string;
+  address: string;
+  nationalId?: string;
   description: string;
   categoryId: number | null;
   categoryName: string;
@@ -659,5 +664,237 @@ export type SharedFolderRealtimeEvent =
       actorKey: string;
       timestamp: string;
     };
+
+export interface ProjectFloorPriceConfig {
+  floorNumber: number;
+  label: string;
+  pricePerSqm: number;
+  isCustomPrice?: boolean;
+  notes: string;
+}
+
+export interface ProjectSaleConfig {
+  id?: number;
+  builderId: number;
+  projectId: number;
+  salesEnabled: boolean;
+  totalShares: number;
+  shareUnitPrice: number;
+  interestPercent: number;
+  followLatestVersion?: boolean;
+  defaultUnitAreaSqm: number;
+  floorPrices: ProjectFloorPriceConfig[];
+  notes: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type ProjectSaleUnitStatus = 'available' | 'reserved' | 'sold';
+
+export interface ProjectSaleUnit {
+  id: number;
+  builderId: number;
+  projectId: number;
+  unitCode: string;
+  title: string;
+  floorNumber: number;
+  areaSqm: number;
+  shareEquivalent: number;
+  fixedPrice: number;
+  autoPriceFromVersion?: boolean;
+  status: ProjectSaleUnitStatus;
+  buyerId: number | null;
+  soldDateJalali: string;
+  notes: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ProjectBuyerAccount {
+  id: number;
+  builderId: number;
+  counterpartyId?: number | null;
+  fullName: string;
+  phone: string;
+  birthdayJalali?: string;
+  address?: string;
+  nationalId: string;
+  notes: string;
+  categoryId?: number | null;
+  categoryName?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type ProjectSaleOrderType = 'share' | 'unit';
+export type ProjectSaleOrderStatus = 'active' | 'canceled';
+export type ProjectSalePaymentStatus = 'paid' | 'partial' | 'pending';
+export type ProjectSalePaymentStepStatus = 'pending' | 'paid';
+
+export interface ProjectSalePaymentStep {
+  id: number;
+  stepNumber: number;
+  title: string;
+  amount: number;
+  dueDateJalali: string;
+  status: ProjectSalePaymentStepStatus;
+  paidDateJalali: string;
+  paidAmount: number;
+  notes: string;
+}
+
+export interface ProjectSaleOrder {
+  id: number;
+  builderId: number;
+  projectId: number;
+  buyerId: number;
+  buyerName: string;
+  buyerPhone: string;
+  saleType: ProjectSaleOrderType;
+  sharesCount: number;
+  unitId: number | null;
+  unitTitle: string;
+  floorNumber: number | null;
+  unitPriceApplied: number;
+  totalAmount: number;
+  paidAmount: number;
+  paymentStatus: ProjectSalePaymentStatus;
+  paymentSteps?: ProjectSalePaymentStep[];
+  saleDateJalali: string;
+  status: ProjectSaleOrderStatus;
+  notes: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type ProjectWaitlistInterestType = 'share' | 'unit' | 'either';
+export type ProjectWaitlistStatus =
+  | 'waiting'
+  | 'contacted'
+  | 'converted'
+  | 'canceled';
+
+export interface ProjectWaitlistEntry {
+  id: number;
+  builderId: number;
+  projectId: number;
+  buyerId: number;
+  buyerName: string;
+  buyerPhone: string;
+  interestType: ProjectWaitlistInterestType;
+  requestedShares: number | null;
+  preferredFloor: number | null;
+  preferredUnitId: number | null;
+  preferredUnitTitle: string;
+  maxBudget: number | null;
+  status: ProjectWaitlistStatus;
+  convertedOrderId: number | null;
+  requestedDateJalali: string;
+  notes: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ProjectShareholderHolding {
+  buyerId: number;
+  fullName: string;
+  phone: string;
+  directShares: number;
+  unitShares: number;
+  totalEquivalentShares: number;
+  ownershipPercent: number;
+  ownedUnitIds: number[];
+  ownedUnitTitles: string[];
+  totalContractValue: number;
+  totalPaidAmount: number;
+  ordersCount: number;
+}
+
+export interface ProjectUnitSalesBreakdown {
+  unitId: number;
+  directSharesSold: number;
+  unitOrderSharesSold: number;
+  totalSharesSold: number;
+  remainingShares: number;
+  isWholeSold: boolean;
+  hasPartialShareSales: boolean;
+  canSellWholeUnit: boolean;
+  canSellShares: boolean;
+  shareholderNames: Array<{
+    buyerId: number;
+    fullName: string;
+    sharesCount: number;
+  }>;
+}
+
+export interface ProjectFloorSalesSummary {
+  floorNumber: number;
+  label: string;
+  pricePerSqm: number;
+  salePricePerSqm: number;
+  isCustomPrice?: boolean;
+  totalUnits: number;
+  availableUnits: number;
+  partialShareUnits: number;
+  soldUnits: number;
+  reservedUnits: number;
+  totalAreaSqm: number;
+  totalSharesEquivalent: number;
+}
+
+export interface ComputedProjectSalesSummary {
+  projectId: number;
+  projectName: string;
+  currency: ProjectCurrency;
+  projectFloors: number;
+  projectPlannedUnits: number;
+  projectAreaSqm: number | null;
+  projectUsefulAreaSqm: number | null;
+  salesEnabled: boolean;
+  interestPercent: number;
+  followLatestVersion: boolean;
+  shareUnitPrice: number;
+  shareSaleUnitPrice: number;
+  latestVersionId: number | null;
+  latestVersionName: string;
+  latestVersionDateJalali: string;
+  versionTotalCost: number;
+  versionCostPerSqm: number;
+  versionCostPerShare: number;
+  totalShares: number;
+  directSharesSold: number;
+  unallocatedDirectSharesSold: number;
+  unitSharesSold: number;
+  totalSharesSold: number;
+  remainingShares: number;
+  soldPercent: number;
+  totalConfiguredUnits: number;
+  soldUnitsCount: number;
+  partialShareUnitsCount: number;
+  reservedUnitsCount: number;
+  availableUnitsCount: number;
+  activeWaitlistCount: number;
+  totalWaitlistRequestedShares: number;
+  shareholdersCount: number;
+  directSharesRevenue: number;
+  unitsRevenue: number;
+  totalRevenue: number;
+  totalPaidAmount: number;
+  shareholders: ProjectShareholderHolding[];
+  floorSummaries: ProjectFloorSalesSummary[];
+  unitBreakdowns: Record<number, ProjectUnitSalesBreakdown>;
+}
+
+export interface ProjectSalesWorkspacePayload {
+  configs: ProjectSaleConfig[];
+  units: ProjectSaleUnit[];
+  buyers: ProjectBuyerAccount[];
+  counterparties?: Counterparty[];
+  counterpartyCategories?: CounterpartyCategory[];
+  orders: ProjectSaleOrder[];
+  waitlist: ProjectWaitlistEntry[];
+  latestVersions?: PricingVersion[];
+}
+
 
 

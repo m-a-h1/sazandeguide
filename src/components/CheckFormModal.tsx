@@ -20,6 +20,7 @@ import {
   CHECK_STATUS_OPTIONS,
   validateCheckInput,
 } from '../utils/treasury';
+import { PriceNumberInput } from './PriceNumberInput';
 
 interface CheckFormModalProps {
   open: boolean;
@@ -322,20 +323,15 @@ export function CheckFormModal({
               >
                 مبلغ دقیق ({currency}) <span className="text-red-600">*</span>
               </label>
-              <input
+              <PriceNumberInput
                 id="chk-amount"
-                type="text"
-                inputMode="decimal"
+                allowDecimal
                 value={amountRaw}
-                onChange={(e) => setAmountRaw(normalizeDigits(e.target.value))}
-                placeholder="مثال: 250000000"
-                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
+                onChange={setAmountRaw}
+                currency={currency}
+                placeholder="250000000"
+                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
               />
-              {parsedAmount !== null && parsedAmount > 0 && (
-                <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
-                  {formatCurrencyValue(parsedAmount, currency)}
-                </p>
-              )}
             </div>
           </div>
 

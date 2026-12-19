@@ -17,6 +17,7 @@ import {
   LogOut,
   Menu,
   Mic,
+  PieChart,
   Plus,
   ReceiptText,
   Share2,
@@ -57,6 +58,7 @@ import { ExcelImportModal } from './components/ExcelImportModal';
 import { NewVersionModal } from './components/NewVersionModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
+import { ProjectSalesView } from './components/ProjectSalesView';
 import { PropertiesView } from './components/PropertiesView';
 import { SettingsView } from './components/SettingsView';
 
@@ -75,6 +77,7 @@ const NAV_ITEMS: Array<{
   { id: 'media', label: 'فایل‌ها و رسانه', icon: FolderOpen },
   { id: 'shared_folders', label: 'پوشه‌های اشتراکی', icon: Share2 },
   { id: 'projects', label: 'مدیریت پروژه‌ها', icon: Building2 },
+  { id: 'project_sales', label: 'فروش پروژه و سهام', icon: PieChart },
   { id: 'properties', label: 'املاک و دارایی‌ها', icon: Briefcase },
   { id: 'reports', label: 'گزارش روزانه', icon: Mic },
   { id: 'admin_reports', label: 'گزارش‌های کاربران', icon: ClipboardCheck },
@@ -399,13 +402,15 @@ function MainWorkspaceShell() {
                         ? 'بررسی گزارش‌های کاربران'
                         : section === 'properties'
                           ? 'املاک و دارایی‌ها (محرمانه)'
-                          : section === 'shared_folders'
-                            ? 'پوشه‌های اشتراکی و همگام‌سازی زنده'
-                            : section === 'media'
-                              ? `${activeProject ? `${activeProject.name} — ` : ''}فایل‌ها و رسانه`
-                              : activeProject
-                                ? activeProject.name
-                                : 'سامانه برآورد ساخت'}
+                          : section === 'project_sales'
+                            ? 'فروش پروژه، سهام و لیست انتظار'
+                            : section === 'shared_folders'
+                              ? 'پوشه‌های اشتراکی و همگام‌سازی زنده'
+                              : section === 'media'
+                                ? `${activeProject ? `${activeProject.name} — ` : ''}فایل‌ها و رسانه`
+                                : activeProject
+                                  ? activeProject.name
+                                  : 'سامانه برآورد ساخت'}
             </div>
           </div>
 
@@ -462,6 +467,8 @@ function MainWorkspaceShell() {
             ) : section === 'reports' ||
               section === 'admin_reports' ||
               section === 'properties' ||
+              section === 'project_sales' ||
+              section === 'settings' ||
               section === 'shared_folders' ? null : (section === 'detailed' || !allowedSections.includes('expenses')) &&
               allowedSections.includes('detailed') ? (
               <button
@@ -651,6 +658,11 @@ function MainWorkspaceShell() {
                   }}
                 />
               )}
+
+              {section === 'project_sales' &&
+                allowedSections.includes('project_sales') && (
+                  <ProjectSalesView />
+                )}
 
               {section === 'properties' &&
                 allowedSections.includes('properties') && <PropertiesView />}

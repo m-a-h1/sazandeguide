@@ -1,5 +1,8 @@
 import type { BankAccount } from '../types/app';
-import { normalizeDigits } from './jalali';
+import { normalizeDigits, parseJalaliDate } from './jalali';
+import { normalizePhoneNumber } from './projectSales';
+
+export const DEFAULT_BUYER_CATEGORY_NAME = 'خریدار';
 
 export interface ValidatedCounterpartyCategoryInput {
   name: string;
@@ -36,6 +39,10 @@ export function validateCounterpartyCategoryInput(raw: Record<string, unknown>):
 export interface ValidatedCounterpartyInput {
   fullName: string;
   categoryId: number;
+  phone: string;
+  birthdayJalali: string;
+  address: string;
+  nationalId: string;
   description: string;
 }
 
@@ -60,6 +67,46 @@ export function validateCounterpartyInput(raw: Record<string, unknown>): {
     };
   }
 
+  const rawPhone = typeof raw.phone === 'string' ? raw.phone : '';
+  const phone = normalizePhoneNumber(rawPhone);
+  if (!/^\d{8,15}$/.test(phone)) {
+    return {
+      valid: false,
+      error:
+        'شماره تماس معتبر نیست (باید شامل ۸ تا ۱۵ رقم باشد، نمونه: ۰۹۱۲۳۴۵۶۷۸۹).',
+    };
+  }
+
+  const rawBirthday =
+    typeof raw.birthdayJalali === 'string' ? raw.birthdayJalali.trim() : '';
+  let birthdayJalali = '';
+  if (rawBirthday) {
+    const parsedBirthday = parseJalaliDate(rawBirthday);
+    if (!parsedBirthday.valid || !parsedBirthday.normalized) {
+      return {
+        valid: false,
+        error:
+          parsedBirthday.error ||
+          'تاریخ تولد واردشده باید در قالب معتبر شمسی YYYY/MM/DD باشد (نمونه: ۱۳۶۸/۰۵/۱۲).',
+      };
+    }
+    birthdayJalali = parsedBirthday.normalized;
+  }
+
+  const address =
+    typeof raw.address === 'string' ? raw.address.trim().slice(0, 500) : '';
+
+  const nationalId =
+    typeof raw.nationalId === 'string'
+      ? normalizeDigits(raw.nationalId.trim()).slice(0, 20)
+      : '';
+  if (nationalId && !/^\d{8,16}$/.test(nationalId)) {
+    return {
+      valid: false,
+      error: 'کد ملی یا شناسه واردشده باید فقط شامل رقم معتبر باشد.',
+    };
+  }
+
   const description =
     typeof raw.description === 'string'
       ? raw.description.trim().slice(0, 1000)
@@ -70,6 +117,10 @@ export function validateCounterpartyInput(raw: Record<string, unknown>): {
     data: {
       fullName,
       categoryId,
+      phone,
+      birthdayJalali,
+      address,
+      nationalId,
       description,
     },
   };

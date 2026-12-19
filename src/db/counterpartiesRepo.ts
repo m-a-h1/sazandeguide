@@ -11,12 +11,16 @@ import {
   CounterpartyCategoryModel,
   type CounterpartyCategoryDoc,
 } from '../models/CounterpartyCategory';
+import { ProjectBuyerAccountModel } from '../models/ProjectBuyerAccount';
+import { ProjectShareOrderModel } from '../models/ProjectShareOrder';
+import { ProjectWaitlistEntryModel } from '../models/ProjectWaitlistEntry';
 import { TreasuryCheckModel } from '../models/TreasuryCheck';
 import { TreasuryInvoiceModel } from '../models/TreasuryInvoice';
 import type { Counterparty, CounterpartyCategory } from '../types/app';
-import type {
-  ValidatedCounterpartyCategoryInput,
-  ValidatedCounterpartyInput,
+import {
+  DEFAULT_BUYER_CATEGORY_NAME,
+  type ValidatedCounterpartyCategoryInput,
+  type ValidatedCounterpartyInput,
 } from '../utils/counterparties';
 
 export class CounterpartyNotFoundError extends Error {
@@ -75,6 +79,10 @@ function serializeCounterparty(doc: CounterpartyDoc): Counterparty {
     id: doc.id,
     userId: doc.userId,
     fullName: doc.fullName,
+    phone: doc.phone ?? '',
+    birthdayJalali: doc.birthdayJalali ?? '',
+    address: doc.address ?? '',
+    nationalId: doc.nationalId ?? '',
     description: doc.description ?? '',
     categoryId: typeof doc.categoryId === 'number' ? doc.categoryId : null,
     categoryName: doc.categoryName ?? '',
@@ -83,12 +91,34 @@ function serializeCounterparty(doc: CounterpartyDoc): Counterparty {
   };
 }
 
+export async function ensureDefaultBuyerCategory(
+  userId: number
+): Promise<CounterpartyCategoryDoc> {
+  const existing = await CounterpartyCategoryModel.findOne({
+    userId,
+    name: DEFAULT_BUYER_CATEGORY_NAME,
+  }).lean();
+  if (existing) {
+    return existing;
+  }
+
+  const id = await getNextSequence('counterpartyCategories');
+  const created = await CounterpartyCategoryModel.create({
+    id,
+    userId,
+    name: DEFAULT_BUYER_CATEGORY_NAME,
+    description: 'خریداران و سهامداران پروژه‌های ساختمانی',
+  });
+  return created.toObject();
+}
+
 export async function getCounterpartiesDataForUser(userId: number): Promise<{
   categories: CounterpartyCategory[];
   counterparties: Counterparty[];
 }> {
   try {
     await connectToDatabase();
+    await ensureDefaultBuyerCategory(userId);
     const [categories, counterparties] = await Promise.all([
       CounterpartyCategoryModel.find({ userId }).sort({ id: 1 }).lean(),
       CounterpartyModel.find({ userId }).sort({ fullName: 1, id: -1 }).lean(),
@@ -279,7 +309,7 @@ export async function createCounterparty(
     }
 
     const existingUsers = await CounterpartyModel.find({ userId })
-      .select({ fullName: 1 })
+      .select({ fullName: 1, phone: 1 })
       .lean();
     if (
       existingUsers.some(
@@ -296,6 +326,10 @@ export async function createCounterparty(
       id,
       userId,
       fullName: input.fullName,
+      phone: input.phone,
+      birthdayJalali: input.birthdayJalali,
+      address: input.address,
+      nationalId: input.nationalId,
       description: input.description,
       categoryId: category.id,
       categoryName: category.name,
@@ -353,6 +387,10 @@ export async function updateCounterparty(
       {
         $set: {
           fullName: input.fullName,
+          phone: input.phone,
+          birthdayJalali: input.birthdayJalali,
+          address: input.address,
+          nationalId: input.nationalId,
           description: input.description,
           categoryId: category.id,
           categoryName: category.name,
@@ -365,8 +403,14 @@ export async function updateCounterparty(
       throw new CounterpartyNotFoundError('طرف‌حساب مورد نظر یافت نشد.');
     }
 
+    const linkedBuyer = await ProjectBuyerAccountModel.findOne({
+      builderId: userId,
+      counterpartyId,
+    }).lean();
+
+    const syncTasks: Promise<unknown>[] = [];
     if (input.fullName !== existing.fullName) {
-      await Promise.all([
+      syncTasks.push(
         TreasuryCheckModel.updateMany(
           { userId, partyId: counterpartyId },
           { $set: { partyName: updated.fullName } }
@@ -374,8 +418,52 @@ export async function updateCounterparty(
         TreasuryInvoiceModel.updateMany(
           { userId, supplierId: counterpartyId },
           { $set: { supplierName: updated.fullName } }
+        )
+      );
+    }
+    if (linkedBuyer) {
+      const phoneConflict = await ProjectBuyerAccountModel.findOne({
+        builderId: userId,
+        phone: input.phone,
+        id: { $ne: linkedBuyer.id },
+      }).lean();
+      const buyerUpdate: Record<string, unknown> = {
+        fullName: updated.fullName,
+        birthdayJalali: updated.birthdayJalali,
+        address: updated.address,
+        nationalId: updated.nationalId,
+        notes: updated.description,
+      };
+      if (!phoneConflict) {
+        buyerUpdate.phone = updated.phone;
+      }
+      syncTasks.push(
+        ProjectBuyerAccountModel.updateOne(
+          { builderId: userId, id: linkedBuyer.id },
+          { $set: buyerUpdate }
         ),
-      ]);
+        ProjectShareOrderModel.updateMany(
+          { builderId: userId, buyerId: linkedBuyer.id },
+          {
+            $set: {
+              buyerName: updated.fullName,
+              ...(phoneConflict ? {} : { buyerPhone: updated.phone }),
+            },
+          }
+        ),
+        ProjectWaitlistEntryModel.updateMany(
+          { builderId: userId, buyerId: linkedBuyer.id },
+          {
+            $set: {
+              buyerName: updated.fullName,
+              ...(phoneConflict ? {} : { buyerPhone: updated.phone }),
+            },
+          }
+        )
+      );
+    }
+    if (syncTasks.length > 0) {
+      await Promise.all(syncTasks);
     }
 
     // Keep unused import check happy if needed — BankAccountModel stays in treasuryRepo
@@ -410,6 +498,10 @@ export async function deleteCounterparty(
       TreasuryInvoiceModel.updateMany(
         { userId, supplierId: counterpartyId },
         { $set: { supplierId: null } }
+      ),
+      ProjectBuyerAccountModel.updateMany(
+        { builderId: userId, counterpartyId },
+        { $set: { counterpartyId: null } }
       ),
     ]);
 

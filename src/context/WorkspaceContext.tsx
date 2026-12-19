@@ -286,14 +286,27 @@ interface WorkspaceContextValue {
     targetCategoryId?: number | null
   ) => Promise<boolean>;
 
+  refreshCounterpartiesData: () => Promise<void>;
   createCounterparty: (input: {
     fullName: string;
     categoryId: number;
+    phone: string;
+    birthdayJalali?: string;
+    address?: string;
+    nationalId?: string;
     description: string;
   }) => Promise<Counterparty | null>;
   updateCounterparty: (
     counterpartyId: number,
-    input: { fullName: string; categoryId: number; description: string }
+    input: {
+      fullName: string;
+      categoryId: number;
+      phone: string;
+      birthdayJalali?: string;
+      address?: string;
+      nationalId?: string;
+      description: string;
+    }
   ) => Promise<boolean>;
   deleteCounterparty: (counterpartyId: number) => Promise<boolean>;
 
@@ -2006,6 +2019,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         createCounterpartyCategory,
         updateCounterpartyCategory,
         deleteCounterpartyCategory,
+        refreshCounterpartiesData,
         createCounterparty,
         updateCounterparty,
         deleteCounterparty,

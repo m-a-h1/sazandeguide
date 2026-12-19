@@ -15,9 +15,11 @@ import {
 import { useWorkspace } from '../context/WorkspaceContext';
 import type { Counterparty, CounterpartyCategory } from '../types/app';
 import {
+  DEFAULT_BUYER_CATEGORY_NAME,
   validateCounterpartyCategoryInput,
   validateCounterpartyInput,
 } from '../utils/counterparties';
+import { formatJalaliDisplay, toPersianDigits } from '../utils/jalali';
 import { formatNumberFa } from '../utils/pricing';
 
 interface CounterpartiesViewProps {
@@ -32,6 +34,7 @@ export function CounterpartiesView({
     counterpartyCategories,
     checks,
     invoices,
+    storageError,
     createCounterpartyCategory,
     updateCounterpartyCategory,
     deleteCounterpartyCategory,
@@ -50,6 +53,10 @@ export function CounterpartiesView({
   const [cpModalOpen, setCpModalOpen] = useState(false);
   const [editingCp, setEditingCp] = useState<Counterparty | null>(null);
   const [cpFullName, setCpFullName] = useState('');
+  const [cpPhone, setCpPhone] = useState('');
+  const [cpBirthdayJalali, setCpBirthdayJalali] = useState('');
+  const [cpAddress, setCpAddress] = useState('');
+  const [cpNationalId, setCpNationalId] = useState('');
   const [cpCategoryIdRaw, setCpCategoryIdRaw] = useState('');
   const [cpDescription, setCpDescription] = useState('');
   const [cpError, setCpError] = useState<string | null>(null);
@@ -79,10 +86,30 @@ export function CounterpartiesView({
   const [reassignCategoryIdRaw, setReassignCategoryIdRaw] = useState('');
   const [deletingBusy, setDeletingBusy] = useState(false);
 
-  const defaultCategoryId = counterpartyCategories[0]?.id ?? null;
+  const defaultCategoryId = useMemo(
+    () =>
+      counterpartyCategories.find(
+        (c) => c.name.trim() === DEFAULT_BUYER_CATEGORY_NAME
+      )?.id ??
+      counterpartyCategories[0]?.id ??
+      null,
+    [counterpartyCategories]
+  );
+
+  useEffect(() => {
+    if (cpModalOpen && !editingCp && !cpCategoryIdRaw && defaultCategoryId !== null) {
+      setCpCategoryIdRaw(String(defaultCategoryId));
+      setInlineCatOpen(false);
+    }
+  }, [cpModalOpen, editingCp, cpCategoryIdRaw, defaultCategoryId]);
+
   const openCreateCounterparty = () => {
     setEditingCp(null);
     setCpFullName('');
+    setCpPhone('');
+    setCpBirthdayJalali('');
+    setCpAddress('');
+    setCpNationalId('');
     setCpCategoryIdRaw(defaultCategoryId !== null ? String(defaultCategoryId) : '');
     setCpDescription('');
     setCpError(null);
@@ -97,6 +124,10 @@ export function CounterpartiesView({
       lastNonceRef.current = externalCreateNonce;
       setEditingCp(null);
       setCpFullName('');
+      setCpPhone('');
+      setCpBirthdayJalali('');
+      setCpAddress('');
+      setCpNationalId('');
       setCpCategoryIdRaw(defaultCategoryId !== null ? String(defaultCategoryId) : '');
       setCpDescription('');
       setCpError(null);
@@ -109,6 +140,10 @@ export function CounterpartiesView({
   const openEditCounterparty = (cp: Counterparty) => {
     setEditingCp(cp);
     setCpFullName(cp.fullName);
+    setCpPhone(cp.phone ?? '');
+    setCpBirthdayJalali(cp.birthdayJalali ?? '');
+    setCpAddress(cp.address ?? '');
+    setCpNationalId(cp.nationalId ?? '');
     setCpCategoryIdRaw(cp.categoryId !== null ? String(cp.categoryId) : '');
     setCpDescription(cp.description);
     setCpError(null);
@@ -174,6 +209,9 @@ export function CounterpartiesView({
       if (!q) return true;
       return (
         cp.fullName.toLowerCase().includes(q) ||
+        (cp.phone ?? '').toLowerCase().includes(q) ||
+        (cp.address ?? '').toLowerCase().includes(q) ||
+        (cp.nationalId ?? '').toLowerCase().includes(q) ||
         cp.categoryName.toLowerCase().includes(q) ||
         cp.description.toLowerCase().includes(q)
       );
@@ -209,6 +247,10 @@ export function CounterpartiesView({
     const validation = validateCounterpartyInput({
       fullName: cpFullName,
       categoryId: cpCategoryIdRaw ? Number(cpCategoryIdRaw) : 0,
+      phone: cpPhone,
+      birthdayJalali: cpBirthdayJalali,
+      address: cpAddress,
+      nationalId: cpNationalId,
       description: cpDescription,
     });
     if (!validation.valid || !validation.data) {
@@ -226,7 +268,7 @@ export function CounterpartiesView({
       setCpModalOpen(false);
       setEditingCp(null);
     } else {
-      setCpError('ذخیرهٔ اطلاعات طرف‌حساب انجام نشد.');
+      setCpError(storageError || 'ذخیرهٔ اطلاعات طرف‌حساب انجام نشد.');
     }
   };
 
@@ -493,7 +535,7 @@ export function CounterpartiesView({
                   aria-label="جستجوی طرف‌حساب"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="جستجو بر اساس نام کامل، دسته‌بندی یا توضیحات..."
+                  placeholder="جستجو بر اساس نام، شماره تماس، کد ملی، آدرس یا دسته‌بندی..."
                   className="w-full rounded-lg border border-slate-300 py-2 pl-3 pr-9 text-xs text-slate-900 focus:border-sky-700 focus:outline-none"
                 />
               </div>
@@ -555,8 +597,9 @@ export function CounterpartiesView({
                     <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
                       <tr>
                         <th className="px-4 py-2.5">نام کامل</th>
+                        <th className="px-4 py-2.5">شماره تماس</th>
                         <th className="px-4 py-2.5">دسته‌بندی</th>
-                        <th className="px-4 py-2.5">توضیحات</th>
+                        <th className="px-4 py-2.5">تولد / آدرس / توضیحات</th>
                         <th className="px-4 py-2.5">گردش در خزانه‌داری</th>
                         <th className="px-4 py-2.5 text-left">عملیات</th>
                       </tr>
@@ -566,14 +609,39 @@ export function CounterpartiesView({
                         const stats = activityCountByPartyId.get(cp.id);
                         return (
                           <tr key={cp.id} className="hover:bg-slate-50/70">
-                            <td className="px-4 py-3 font-bold text-slate-900">
-                              {cp.fullName}
+                            <td className="px-4 py-3">
+                              <div className="font-bold text-slate-900">
+                                {cp.fullName}
+                              </div>
+                              {cp.nationalId && (
+                                <div className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
+                                  کد ملی: {toPersianDigits(cp.nationalId)}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 font-semibold text-slate-800 tabular-nums" dir="ltr">
+                              {cp.phone ? toPersianDigits(cp.phone) : '—'}
                             </td>
                             <td className="px-4 py-3 font-medium text-sky-900">
                               {cp.categoryName || '—'}
                             </td>
-                            <td className="px-4 py-3 text-slate-600 max-w-md">
-                              {cp.description || '—'}
+                            <td className="px-4 py-3 text-slate-600 max-w-md space-y-0.5">
+                              {cp.birthdayJalali && (
+                                <div className="text-[11px] text-slate-700 tabular-nums">
+                                  تاریخ تولد: {formatJalaliDisplay(cp.birthdayJalali)}
+                                </div>
+                              )}
+                              {cp.address && (
+                                <div className="text-[11px] text-slate-600">
+                                  آدرس: {cp.address}
+                                </div>
+                              )}
+                              {cp.description && (
+                                <div className="text-[11px] text-slate-500">
+                                  {cp.description}
+                                </div>
+                              )}
+                              {!cp.birthdayJalali && !cp.address && !cp.description && '—'}
                             </td>
                             <td className="px-4 py-3 text-[11px] text-slate-600 tabular-nums">
                               {stats
@@ -652,8 +720,21 @@ export function CounterpartiesView({
                             </button>
                           </div>
                         </div>
-                        {cp.description && (
+                        <div className="mt-0.5 text-xs text-slate-700 font-semibold tabular-nums" dir="ltr">
+                          {cp.phone ? toPersianDigits(cp.phone) : 'شماره تماس ثبت نشده'}
+                        </div>
+                        {cp.birthdayJalali && (
+                          <div className="text-[11px] text-slate-600 tabular-nums">
+                            تاریخ تولد: {formatJalaliDisplay(cp.birthdayJalali)}
+                          </div>
+                        )}
+                        {cp.address && (
                           <p className="text-xs leading-5 text-slate-600">
+                            آدرس: {cp.address}
+                          </p>
+                        )}
+                        {cp.description && (
+                          <p className="text-xs leading-5 text-slate-500">
                             {cp.description}
                           </p>
                         )}
@@ -767,7 +848,7 @@ export function CounterpartiesView({
           aria-modal="true"
           aria-labelledby="counterparty-modal-title"
         >
-          <div className="my-6 w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+          <div className="my-6 max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-200 pb-4">
               <h2
                 id="counterparty-modal-title"
@@ -810,63 +891,142 @@ export function CounterpartiesView({
                 />
               </div>
 
-              <div>
-                <div className="flex items-center justify-between gap-2">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
                   <label
-                    htmlFor="cp-category"
+                    htmlFor="cp-phone"
                     className="block text-xs font-semibold text-slate-700"
                   >
-                    دسته‌بندی <span className="text-red-600">*</span>
+                    شماره تماس <span className="text-red-600">*</span>
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => setInlineCatOpen((v) => !v)}
-                    className="text-[11px] font-semibold text-sky-800 hover:underline"
-                  >
-                    {inlineCatOpen
-                      ? 'بستن ساخت سریع دسته‌بندی'
-                      : '+ ساخت دسته‌بندی جدید'}
-                  </button>
+                  <input
+                    id="cp-phone"
+                    type="tel"
+                    dir="ltr"
+                    value={cpPhone}
+                    onChange={(e) => setCpPhone(e.target.value)}
+                    placeholder="09123456789"
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
+                  />
                 </div>
 
-                <select
-                  id="cp-category"
-                  value={cpCategoryIdRaw}
-                  onChange={(e) => setCpCategoryIdRaw(e.target.value)}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none"
-                >
-                  <option value="">
-                    {counterpartyCategories.length === 0
-                      ? 'ابتدا یک دسته‌بندی بسازید...'
-                      : 'دسته‌بندی را انتخاب کنید...'}
-                  </option>
-                  {counterpartyCategories.map((cat) => (
-                    <option key={cat.id} value={cat.id}>
-                      {cat.name}
-                    </option>
-                  ))}
-                </select>
-
-                {inlineCatOpen && (
-                  <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-                    <input
-                      type="text"
-                      aria-label="نام دسته‌بندی جدید"
-                      value={inlineCatName}
-                      onChange={(e) => setInlineCatName(e.target.value)}
-                      placeholder="نام دسته‌بندی جدید (مثال: تأمین‌کننده مصالح)"
-                      className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-sky-700 focus:outline-none"
-                    />
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="cp-category"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      دسته‌بندی <span className="text-red-600">*</span>
+                    </label>
                     <button
                       type="button"
-                      disabled={inlineCatSaving}
-                      onClick={handleSaveInlineCategory}
-                      className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                      onClick={() => setInlineCatOpen((v) => !v)}
+                      className="text-[11px] font-semibold text-sky-800 hover:underline whitespace-nowrap"
                     >
-                      {inlineCatSaving ? 'در حال ثبت...' : 'ایجاد دسته'}
+                      {inlineCatOpen
+                        ? 'بستن'
+                        : '+ دسته‌بندی جدید'}
                     </button>
                   </div>
-                )}
+
+                  <select
+                    id="cp-category"
+                    value={cpCategoryIdRaw}
+                    onChange={(e) => setCpCategoryIdRaw(e.target.value)}
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none"
+                  >
+                    <option value="">
+                      {counterpartyCategories.length === 0
+                        ? 'ابتدا یک دسته‌بندی بسازید...'
+                        : 'دسته‌بندی را انتخاب کنید...'}
+                    </option>
+                    {counterpartyCategories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {inlineCatOpen && (
+                <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                  <input
+                    type="text"
+                    aria-label="نام دسته‌بندی جدید"
+                    value={inlineCatName}
+                    onChange={(e) => setInlineCatName(e.target.value)}
+                    placeholder="نام دسته‌بندی جدید (مثال: تأمین‌کننده مصالح)"
+                    className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-sky-700 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={inlineCatSaving}
+                    onClick={handleSaveInlineCategory}
+                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    {inlineCatSaving ? 'در حال ثبت...' : 'ایجاد دسته'}
+                  </button>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="cp-birthday"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    تاریخ تولد (اختیاری)
+                  </label>
+                  <input
+                    id="cp-birthday"
+                    type="text"
+                    dir="ltr"
+                    value={cpBirthdayJalali}
+                    onChange={(e) => setCpBirthdayJalali(e.target.value)}
+                    placeholder="1368/05/12"
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
+                  />
+                  <span className="mt-1 block text-[11px] text-slate-500">
+                    قالب شمسی: سال/ماه/روز (مثال: ۱۳۶۸/۰۵/۱۲)
+                  </span>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="cp-national-id"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    کد ملی / شناسه (اختیاری)
+                  </label>
+                  <input
+                    id="cp-national-id"
+                    type="text"
+                    dir="ltr"
+                    inputMode="numeric"
+                    value={cpNationalId}
+                    onChange={(e) => setCpNationalId(e.target.value)}
+                    placeholder="0012345678"
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="cp-address"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  آدرس (اختیاری)
+                </label>
+                <textarea
+                  id="cp-address"
+                  rows={2}
+                  value={cpAddress}
+                  onChange={(e) => setCpAddress(e.target.value)}
+                  placeholder="نشانی کامل محل سکونت یا شرکت..."
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none"
+                />
               </div>
 
               <div>
@@ -874,14 +1034,14 @@ export function CounterpartiesView({
                   htmlFor="cp-description"
                   className="block text-xs font-semibold text-slate-700"
                 >
-                  توضیحات (تلفن، حوزه همکاری، شماره حساب یا یادداشت)
+                  توضیحات (حوزه همکاری، شماره حساب یا یادداشت)
                 </label>
                 <textarea
                   id="cp-description"
-                  rows={3}
+                  rows={2}
                   value={cpDescription}
                   onChange={(e) => setCpDescription(e.target.value)}
-                  placeholder="شماره تماس، نوع قرارداد، آدرس یا سایر جزئیات..."
+                  placeholder="نوع قرارداد، توضیحات تکمیلی یا یادداشت..."
                   className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none"
                 />
               </div>

@@ -4,8 +4,8 @@ import React, { useEffect, useState } from 'react';
 import { Wallet, X } from 'lucide-react';
 import type { BankAccount, ProjectCurrency } from '../types/app';
 import { formatBankAccountLabel } from '../utils/counterparties';
-import { normalizeDigits } from '../utils/jalali';
 import { formatCurrencyValue, parseStrictNumericInput } from '../utils/pricing';
+import { PriceNumberInput } from './PriceNumberInput';
 
 interface TreasuryCashBalanceModalProps {
   open: boolean;
@@ -262,14 +262,15 @@ export function TreasuryCashBalanceModal({
                   : 'مبلغ برداشت از حساب'}{' '}
               ({currency})
             </label>
-            <input
+            <PriceNumberInput
               id="cash-amount-input"
-              type="text"
-              inputMode="decimal"
+              allowDecimal
+              allowNegative
               value={amountRaw}
-              onChange={(e) => setAmountRaw(normalizeDigits(e.target.value))}
-              placeholder="مثال: ۵۰۰۰۰۰۰۰۰"
-              className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
+              onChange={setAmountRaw}
+              currency={currency}
+              placeholder="500000000"
+              className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
             />
           </div>
 

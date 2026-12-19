@@ -13,7 +13,6 @@ import type {
 } from '../types/app';
 import { getTodayJalali, normalizeDigits } from '../utils/jalali';
 import {
-  formatCurrencyValue,
   formatNumberFa,
   parseStrictNumericInput,
 } from '../utils/pricing';
@@ -21,6 +20,7 @@ import {
   CONSTRUCTION_STAGE_OPTIONS,
   validateInvoiceInput,
 } from '../utils/treasury';
+import { PriceNumberInput } from './PriceNumberInput';
 
 interface InvoiceFormModalProps {
   open: boolean;
@@ -421,20 +421,15 @@ export function InvoiceFormModal({
               >
                 مبلغ کل تعهد ({currency}) <span className="text-red-600">*</span>
               </label>
-              <input
+              <PriceNumberInput
                 id="inv-total"
-                type="text"
-                inputMode="decimal"
+                allowDecimal
                 value={totalAmountRaw}
-                onChange={(e) => setTotalAmountRaw(normalizeDigits(e.target.value))}
-                placeholder="مثال: 650000000"
-                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none"
+                onChange={setTotalAmountRaw}
+                currency={currency}
+                placeholder="650000000"
+                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none"
               />
-              {parsedAmount !== null && parsedAmount > 0 && (
-                <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
-                  {formatCurrencyValue(parsedAmount, currency)}
-                </p>
-              )}
             </div>
           </div>
 

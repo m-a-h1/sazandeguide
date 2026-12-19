@@ -6,7 +6,8 @@ import type { BankAccountFormPayload } from '../context/WorkspaceContext';
 import type { BankAccount, ProjectCurrency } from '../types/app';
 import { validateBankAccountInput } from '../utils/counterparties';
 import { normalizeDigits } from '../utils/jalali';
-import { formatCurrencyValue, parseStrictNumericInput } from '../utils/pricing';
+import { parseStrictNumericInput } from '../utils/pricing';
+import { PriceNumberInput } from './PriceNumberInput';
 
 interface BankAccountFormModalProps {
   open: boolean;
@@ -185,20 +186,17 @@ export function BankAccountFormModal({
                 موجودی فعلی ({currency}){' '}
                 <span className="text-red-600">*</span>
               </label>
-              <input
+              <PriceNumberInput
                 id="bank-acc-balance"
-                type="text"
-                inputMode="decimal"
+                allowDecimal
+                allowNegative
+                showZeroCaption
                 value={balanceRaw}
-                onChange={(e) => setBalanceRaw(normalizeDigits(e.target.value))}
-                placeholder="مثال: 500000000"
-                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none"
+                onChange={setBalanceRaw}
+                currency={currency}
+                placeholder="500000000"
+                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none"
               />
-              {parsedBalance !== null && (
-                <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
-                  {formatCurrencyValue(parsedBalance, currency)}
-                </p>
-              )}
             </div>
 
             <div>

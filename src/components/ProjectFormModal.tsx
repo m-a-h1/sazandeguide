@@ -5,6 +5,7 @@ import { X } from 'lucide-react';
 import type { Project, ProjectCurrency, ProjectStatus } from '../types/app';
 import { getTodayJalali, normalizeDigits, parseJalaliDate } from '../utils/jalali';
 import { parseStrictNumericInput } from '../utils/pricing';
+import { PriceNumberInput } from './PriceNumberInput';
 
 interface ProjectFormModalProps {
   open: boolean;
@@ -392,14 +393,14 @@ export function ProjectFormModal({
                 قیمت زمین (
                 {currency === 'تعیین‌نشده' ? 'مبلغ عددی' : currency})
               </label>
-              <input
+              <PriceNumberInput
                 id="proj-land-price"
-                type="text"
-                inputMode="decimal"
+                allowDecimal
                 value={landPrice}
-                onChange={(e) => setLandPrice(normalizeDigits(e.target.value))}
-                placeholder="مثال: ۱۰۰۰۰۰۰۰۰۰۰۰"
-                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
+                onChange={setLandPrice}
+                currency={currency}
+                placeholder="100000000000"
+                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"
               />
             </div>
 

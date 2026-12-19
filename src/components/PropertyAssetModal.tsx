@@ -7,12 +7,14 @@ import type {
   PropertyAsset,
   PropertyAssetType,
 } from '../types/app';
+import { parseStrictNumericInput } from '../utils/pricing';
 import {
   isRealEstatePropertyType,
   PROPERTY_TYPE_DEFINITIONS,
   validatePropertyAssetInput,
 } from '../utils/properties';
 import { JalaliDatePicker } from './JalaliDatePicker';
+import { PriceNumberInput } from './PriceNumberInput';
 
 interface PropertyAssetModalProps {
   open: boolean;
@@ -139,8 +141,8 @@ export function PropertyAssetModal({
 
   const handleCalculateTotalFromUnitPrice = () => {
     const qty = computePrimaryQuantityForCalc();
-    const rate = Number(unitPrice);
-    if (!qty || !Number.isFinite(rate) || rate <= 0) return;
+    const rate = unitPrice.trim() ? parseStrictNumericInput(unitPrice) : null;
+    if (!qty || rate === null || rate <= 0) return;
     setEstimatedTotalValue(String(Math.round(qty * rate)));
   };
 
@@ -151,8 +153,14 @@ export function PropertyAssetModal({
     const payload: Record<string, unknown> = {
       type,
       title,
-      estimatedTotalValue: estimatedTotalValue === '' ? NaN : Number(estimatedTotalValue),
-      purchaseValue: purchaseValue === '' ? null : Number(purchaseValue),
+      estimatedTotalValue:
+        estimatedTotalValue.trim() === ''
+          ? NaN
+          : (parseStrictNumericInput(estimatedTotalValue) ?? NaN),
+      purchaseValue:
+        purchaseValue.trim() === ''
+          ? null
+          : (parseStrictNumericInput(purchaseValue) ?? NaN),
       areaSqm: areaSqm === '' ? null : Number(areaSqm),
       usefulAreaSqm: usefulAreaSqm === '' ? null : Number(usefulAreaSqm),
       weightGrams: weightGrams === '' ? null : Number(weightGrams),
@@ -161,7 +169,10 @@ export function PropertyAssetModal({
       currencyAmount: currencyAmount === '' ? null : Number(currencyAmount),
       quantity: quantity === '' ? null : Number(quantity),
       unitLabel,
-      unitPrice: unitPrice === '' ? null : Number(unitPrice),
+      unitPrice:
+        unitPrice.trim() === ''
+          ? null
+          : (parseStrictNumericInput(unitPrice) ?? NaN),
       floorsOrUnitNo,
       documentStatus,
       locationOrHolder,
@@ -506,17 +517,18 @@ export function PropertyAssetModal({
               >
                 نرخ واحد{currencySuffix} (اختیاری)
               </label>
-              <div className="mt-1.5 flex items-center gap-1">
-                <input
-                  id="property-unit-price"
-                  type="number"
-                  min="0"
-                  dir="ltr"
-                  value={unitPrice}
-                  onChange={(e) => setUnitPrice(e.target.value)}
-                  placeholder="فی متر / گرم / دلار"
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-700 focus:outline-none"
-                />
+              <div className="mt-1.5 flex items-start gap-1">
+                <div className="flex-1">
+                  <PriceNumberInput
+                    id="property-unit-price"
+                    allowDecimal
+                    value={unitPrice}
+                    onChange={setUnitPrice}
+                    currency={currency}
+                    placeholder="فی متر / گرم / دلار"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-700 focus:outline-none"
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={handleCalculateTotalFromUnitPrice}
@@ -535,13 +547,11 @@ export function PropertyAssetModal({
               >
                 ارزش کل تخمینی{currencySuffix} *
               </label>
-              <input
+              <PriceNumberInput
                 id="property-total-value"
-                type="number"
-                min="0"
-                dir="ltr"
                 value={estimatedTotalValue}
-                onChange={(e) => setEstimatedTotalValue(e.target.value)}
+                onChange={setEstimatedTotalValue}
+                currency={currency}
                 placeholder="ارزش روز دارایی"
                 className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-900 focus:border-sky-700 focus:outline-none"
               />
@@ -554,13 +564,11 @@ export function PropertyAssetModal({
               >
                 بهای خرید اولیه{currencySuffix}
               </label>
-              <input
+              <PriceNumberInput
                 id="property-purchase-value"
-                type="number"
-                min="0"
-                dir="ltr"
                 value={purchaseValue}
-                onChange={(e) => setPurchaseValue(e.target.value)}
+                onChange={setPurchaseValue}
+                currency={currency}
                 placeholder="اختیاری"
                 className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-700 focus:outline-none"
               />

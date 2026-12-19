@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_BUYER_CATEGORY_NAME,
   computeTotalBankBalance,
   formatBankAccountLabel,
   validateBankAccountInput,
   validateCounterpartyCategoryInput,
   validateCounterpartyInput,
 } from './counterparties';
+
+test('default buyer category name is خریدار', () => {
+  assert.equal(DEFAULT_BUYER_CATEGORY_NAME, 'خریدار');
+});
 
 test('validateCounterpartyCategoryInput enforces name length and sanitizes description', () => {
   assert.equal(validateCounterpartyCategoryInput({ name: 'پ' }).valid, false);
@@ -19,11 +24,12 @@ test('validateCounterpartyCategoryInput enforces name length and sanitizes descr
   assert.equal(valid.data?.description, 'پیمانکاران اجرای فونداسیون و سازه');
 });
 
-test('validateCounterpartyInput requires fullName and positive integer categoryId', () => {
+test('validateCounterpartyInput requires fullName, positive integer categoryId, and valid phone while validating optional fields', () => {
   assert.equal(
     validateCounterpartyInput({
       fullName: 'فولاد البرز',
       categoryId: null,
+      phone: '09123456789',
     }).valid,
     false
   );
@@ -31,16 +37,72 @@ test('validateCounterpartyInput requires fullName and positive integer categoryI
     validateCounterpartyInput({
       fullName: 'ا',
       categoryId: 3,
+      phone: '09123456789',
     }).valid,
     false
   );
-  const valid = validateCounterpartyInput({
+  assert.equal(
+    validateCounterpartyInput({
+      fullName: 'امید محمدی',
+      categoryId: 2,
+      phone: '',
+    }).valid,
+    false
+  );
+  assert.equal(
+    validateCounterpartyInput({
+      fullName: 'امید محمدی',
+      categoryId: 2,
+      phone: '1234',
+    }).valid,
+    false
+  );
+  assert.equal(
+    validateCounterpartyInput({
+      fullName: 'امید محمدی',
+      categoryId: 2,
+      phone: '09123456789',
+      birthdayJalali: '1368/15/99',
+    }).valid,
+    false
+  );
+  assert.equal(
+    validateCounterpartyInput({
+      fullName: 'امید محمدی',
+      categoryId: 2,
+      phone: '09123456789',
+      nationalId: 'abc123',
+    }).valid,
+    false
+  );
+
+  const validMinimal = validateCounterpartyInput({
     fullName: 'شرکت بتن پاسارگاد',
     categoryId: 2,
+    phone: '۰۹۱۲-۳۴۵-۶۷۸۹',
     description: 'تأمین‌کننده بتن آماده پروژه',
   });
-  assert.equal(valid.valid, true);
-  assert.equal(valid.data?.categoryId, 2);
+  assert.equal(validMinimal.valid, true);
+  assert.equal(validMinimal.data?.categoryId, 2);
+  assert.equal(validMinimal.data?.phone, '09123456789');
+  assert.equal(validMinimal.data?.birthdayJalali, '');
+  assert.equal(validMinimal.data?.address, '');
+  assert.equal(validMinimal.data?.nationalId, '');
+
+  const validFull = validateCounterpartyInput({
+    fullName: 'امید محمدی',
+    categoryId: 5,
+    phone: '۰۹۱۵ ۴۵۶ ۷۳۷۹',
+    birthdayJalali: '۱۳۶۸/۰۵/۱۲',
+    nationalId: '۰۰۱۲۳۴۵۶۷۸',
+    address: '  مشهد، بلوار وکیل‌آباد، پلاک ۲۴  ',
+    description: 'خریدار واحد شمالی',
+  });
+  assert.equal(validFull.valid, true);
+  assert.equal(validFull.data?.phone, '09154567379');
+  assert.equal(validFull.data?.birthdayJalali, '1368/05/12');
+  assert.equal(validFull.data?.nationalId, '0012345678');
+  assert.equal(validFull.data?.address, 'مشهد، بلوار وکیل‌آباد، پلاک ۲۴');
 });
 
 test('validateBankAccountInput normalizes digits, validates card/sheba, and sums balances cleanly', () => {

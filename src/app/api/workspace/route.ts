@@ -35,7 +35,11 @@ export async function GET(request: NextRequest) {
     const canSeeExpenses = allow(['dashboard', 'detailed', 'expenses', 'versions']);
     const canSeeVersions = allow(['dashboard', 'versions']);
     const canSeeTreasury = allow(['treasury']);
-    const canSeeCounterparties = allow(['counterparties', 'treasury']);
+    const canSeeCounterparties = allow([
+      'counterparties',
+      'treasury',
+      'project_sales',
+    ]);
 
     return NextResponse.json({
       projects: workspace.projects,

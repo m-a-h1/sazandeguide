@@ -59,6 +59,11 @@ export const SECTION_DEFINITIONS: SectionDefinition[] = [
     description: 'ایجاد، ویرایش مشخصات فنی/مالی و مدیریت پروژه‌های مجموعه',
   },
   {
+    id: 'project_sales',
+    label: 'فروش پروژه و سهام',
+    description: 'فروش سهمی و واحدی پروژه‌ها، قیمت‌گذاری طبقات، سهامداران و لیست انتظار',
+  },
+  {
     id: 'properties',
     label: 'املاک و دارایی‌ها',
     description: 'ثبت محرمانه زمین، ساختمان، واحد، ملک تجاری، طلا، دلار و گزارش ارزش کل (مخصوص ادمین)',
@@ -126,7 +131,7 @@ export const ROLE_PRESET_TEMPLATES: RolePresetTemplate[] = [
   },
   {
     name: 'مدیر پروژه',
-    description: 'دسترسی عملیاتی کامل به پروژه‌ها، فایل‌ها، پوشه‌های اشتراکی، طرف‌حساب‌ها، خزانه‌داری و گزارش روزانه (به‌جز مدیریت کاربران)',
+    description: 'دسترسی عملیاتی کامل به پروژه‌ها، فروش پروژه و سهام، فایل‌ها، پوشه‌های اشتراکی، طرف‌حساب‌ها، خزانه‌داری و گزارش روزانه (به‌جز مدیریت کاربران)',
     allowedSections: [
       'dashboard',
       'detailed',
@@ -138,6 +143,7 @@ export const ROLE_PRESET_TEMPLATES: RolePresetTemplate[] = [
       'media',
       'shared_folders',
       'projects',
+      'project_sales',
       'reports',
     ],
   },

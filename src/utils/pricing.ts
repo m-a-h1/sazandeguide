@@ -471,3 +471,50 @@ export function parseStrictNumericInput(raw: string): number | null {
   const num = Number(cleaned);
   return Number.isFinite(num) ? num : null;
 }
+
+export function formatNumericInputWithCommas(
+  raw: string,
+  options?: { allowDecimal?: boolean; allowNegative?: boolean }
+): string {
+  const allowDecimal = options?.allowDecimal ?? false;
+  const allowNegative = options?.allowNegative ?? false;
+
+  let text = normalizeDigits(String(raw ?? ''))
+    .replace(/٬|,/g, '')
+    .replace(/٫/g, '.')
+    .trim();
+
+  if (!text) return '';
+
+  let sign = '';
+  if (allowNegative && text.startsWith('-')) {
+    sign = '-';
+    text = text.slice(1);
+  }
+  text = text.replace(/-/g, '');
+
+  if (!allowDecimal) {
+    const digitsOnly = text.replace(/[^\d]/g, '');
+    if (!digitsOnly) return sign;
+    return `${sign}${digitsOnly.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
+  }
+
+  let hasDot = false;
+  let intPart = '';
+  let fracPart = '';
+  for (const ch of text) {
+    if (ch >= '0' && ch <= '9') {
+      if (hasDot) {
+        fracPart += ch;
+      } else {
+        intPart += ch;
+      }
+    } else if (ch === '.' && !hasDot) {
+      hasDot = true;
+    }
+  }
+
+  if (!intPart && !hasDot) return sign;
+  const formattedInt = (intPart || '0').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return hasDot ? `${sign}${formattedInt}.${fracPart}` : `${sign}${formattedInt}`;
+}
