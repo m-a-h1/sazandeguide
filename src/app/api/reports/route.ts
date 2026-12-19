@@ -12,6 +12,7 @@ import {
 } from '../../../lib/reportAi';
 import { isActiveAiConfigured } from '../../../lib/aiClient';
 import { storeReportAudio } from '../../../lib/reportAudio';
+import { sendNewReportPushToAdmin } from '../../../lib/webPush';
 import { ProjectModel } from '../../../models/Project';
 import {
   handleRouteError,
@@ -218,6 +219,17 @@ export async function POST(request: NextRequest) {
     }
 
     const totalUnreadCount = await getUnreadReportsCount(auth.dbUserId);
+
+    // Notify admin devices via Web Push whenever a user adds a report
+    if (authorActorType === 'team_user') {
+      await sendNewReportPushToAdmin({
+        builderId: auth.dbUserId,
+        reportId,
+        senderName: auth.displayName || auth.username || 'کاربر تیم',
+        reportTitle: validation.data.title,
+        reportDateJalali: validation.data.reportDateJalali,
+      });
+    }
 
     return NextResponse.json(
       { report: created, totalUnreadCount },

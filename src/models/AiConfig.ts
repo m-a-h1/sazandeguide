@@ -54,6 +54,7 @@ const AiConfigSchema = new Schema<AiConfigDoc>(
       suggestCategory: { type: String, default: '' },
       summarizeReport: { type: String, default: '' },
       transcribeAudio: { type: String, default: '' },
+      propertyDecisionChat: { type: String, default: '' },
     },
     updatedBy: {
       type: String,

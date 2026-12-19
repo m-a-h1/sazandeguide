@@ -4,7 +4,8 @@ export type AiTaskKey =
   | 'analyzeProject'
   | 'suggestCategory'
   | 'summarizeReport'
-  | 'transcribeAudio';
+  | 'transcribeAudio'
+  | 'propertyDecisionChat';
 
 export type GapgptTaskModels = Record<AiTaskKey, string>;
 
@@ -44,6 +45,13 @@ export const AI_TASK_CATALOG: ReadonlyArray<AiTaskDescriptor> = [
       'تبدیل فایل صوتی ضبط‌شده گزارش‌های کارگاهی/اداری به متن فارسی (نیازمند مدل پشتیبان صدا)',
     directGeminiModel: 'gemini-3.5-transcribe (v1beta)',
   },
+  {
+    key: 'propertyDecisionChat',
+    label: 'مشاوره هوشمند فروش یا نگهداری ملک',
+    description:
+      'گفت‌وگوی تحلیلی برای مقایسه فروش فوری و نگهداری پروژه/ملک با فراخوانی ابزارهای محاسباتی و جریان نقد',
+    directGeminiModel: 'gemini-4-hydrogen',
+  },
 ];
 
 export const DEFAULT_GAPGPT_BASE_URL = 'https://api.gapgpt.ir';
@@ -56,6 +64,7 @@ export function createEmptyGapgptTaskModels(): GapgptTaskModels {
     suggestCategory: '',
     summarizeReport: '',
     transcribeAudio: '',
+    propertyDecisionChat: '',
   };
 }
 
@@ -107,7 +116,8 @@ export function normalizeAiTaskKey(raw: unknown): AiTaskKey | null {
     raw === 'analyzeProject' ||
     raw === 'suggestCategory' ||
     raw === 'summarizeReport' ||
-    raw === 'transcribeAudio'
+    raw === 'transcribeAudio' ||
+    raw === 'propertyDecisionChat'
   ) {
     return raw;
   }

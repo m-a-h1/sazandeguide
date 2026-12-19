@@ -14,12 +14,19 @@ import {
   type InvoicePaymentSubdoc,
   type TreasuryInvoiceDoc,
 } from '../models/TreasuryInvoice';
+import {
+  TreasuryTransactionModel,
+  type TreasuryTransactionDoc,
+  type TreasuryTransactionSourceType,
+} from '../models/TreasuryTransaction';
 import type {
   BankAccount,
   ExpenseImageAttachment,
   InvoicePayment,
+  ProjectCurrency,
   TreasuryCheck,
   TreasuryInvoice,
+  TreasuryTransaction,
 } from '../types/app';
 import {
   computeTotalBankBalance,
@@ -1173,5 +1180,319 @@ export async function deletePaymentFromTreasuryInvoice(
     };
   } catch (error) {
     throw sanitizeDbError('deletePaymentFromTreasuryInvoice', error);
+  }
+}
+
+function serializeTreasuryTransaction(
+  doc: TreasuryTransactionDoc
+): TreasuryTransaction {
+  return {
+    id: doc.id,
+    userId: doc.userId,
+    sourceType: doc.sourceType,
+    sourceKey: doc.sourceKey,
+    projectId: typeof doc.projectId === 'number' ? doc.projectId : null,
+    projectName: doc.projectName ?? '',
+    orderId: doc.orderId,
+    stepId: typeof doc.stepId === 'number' ? doc.stepId : null,
+    buyerId: typeof doc.buyerId === 'number' ? doc.buyerId : null,
+    buyerName: doc.buyerName ?? '',
+    bankAccountId: typeof doc.bankAccountId === 'number' ? doc.bankAccountId : null,
+    bankAccountName: doc.bankAccountName ?? '',
+    direction: doc.direction,
+    amount: typeof doc.amount === 'number' ? doc.amount : 0,
+    currency: doc.currency ?? 'تعیین‌نشده',
+    dateJalali: doc.dateJalali,
+    description: doc.description ?? '',
+    createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : undefined,
+    updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : undefined,
+  };
+}
+
+export async function listTreasuryTransactionsForUser(
+  userId: number,
+  options?: { projectId?: number; orderId?: number; limit?: number }
+): Promise<TreasuryTransaction[]> {
+  try {
+    await connectToDatabase();
+    const filter: Record<string, unknown> = { userId };
+    if (typeof options?.projectId === 'number' && options.projectId > 0) {
+      filter.projectId = options.projectId;
+    }
+    if (typeof options?.orderId === 'number' && options.orderId > 0) {
+      filter.orderId = options.orderId;
+    }
+    const safeLimit =
+      typeof options?.limit === 'number' && options.limit > 0
+        ? Math.min(Math.trunc(options.limit), 500)
+        : 200;
+    const docs = await TreasuryTransactionModel.find(filter)
+      .sort({ id: -1 })
+      .limit(safeLimit)
+      .lean();
+    return docs.map(serializeTreasuryTransaction);
+  } catch (error) {
+    throw sanitizeDbError('listTreasuryTransactionsForUser', error);
+  }
+}
+
+export async function resolveSaleBankAccount(
+  userId: number,
+  requestedBankAccountId?: number | null
+): Promise<{
+  bankAccountId: number | null;
+  bankAccountName: string;
+}> {
+  await connectToDatabase();
+  if (typeof requestedBankAccountId === 'number' && requestedBankAccountId > 0) {
+    const acc = await BankAccountModel.findOne({
+      id: requestedBankAccountId,
+      userId,
+    })
+      .select({ id: 1, title: 1, bankName: 1 })
+      .lean();
+    if (!acc) {
+      throw new TreasuryValidationError(
+        'حساب بانکی انتخاب‌شده متعلق به مجموعه شما نیست یا یافت نشد.'
+      );
+    }
+    return {
+      bankAccountId: acc.id,
+      bankAccountName: formatBankAccountLabel(acc),
+    };
+  }
+  const firstAcc = await BankAccountModel.findOne({ userId })
+    .sort({ id: 1 })
+    .select({ id: 1, title: 1, bankName: 1 })
+    .lean();
+  if (firstAcc) {
+    return {
+      bankAccountId: firstAcc.id,
+      bankAccountName: formatBankAccountLabel(firstAcc),
+    };
+  }
+  return { bankAccountId: null, bankAccountName: '' };
+}
+
+/**
+ * Idempotently syncs the net paid amount for a project sale order or payment step
+ * into Treasury balances and creates a traceable TreasuryTransaction record.
+ */
+export async function syncProjectSaleTreasuryDelta(params: {
+  userId: number;
+  sourceType: TreasuryTransactionSourceType;
+  sourceKey: string;
+  projectId: number;
+  projectName: string;
+  orderId: number;
+  stepId: number | null;
+  buyerId: number | null;
+  buyerName: string;
+  bankAccountId?: number | null;
+  targetPaidAmount: number;
+  previousSyncedAmount?: number;
+  currency: ProjectCurrency;
+  dateJalali: string;
+  description: string;
+}): Promise<{
+  transaction: TreasuryTransaction | null;
+  syncedAmount: number;
+  deltaApplied: number;
+  bankAccountId: number | null;
+  bankAccountName: string;
+  cashBalance: number;
+}> {
+  try {
+    await connectToDatabase();
+    const cleanTarget = Math.max(
+      0,
+      Math.round((Number.isFinite(params.targetPaidAmount) ? params.targetPaidAmount : 0) * 100) / 100
+    );
+
+    const existingTxs = await TreasuryTransactionModel.find({
+      userId: params.userId,
+      sourceKey: params.sourceKey,
+    })
+      .sort({ id: 1 })
+      .lean();
+
+    const netFromLedger = existingTxs.reduce(
+      (sum, tx) => sum + (tx.direction === 'inflow' ? tx.amount : -tx.amount),
+      0
+    );
+    const alreadySynced =
+      existingTxs.length > 0
+        ? Math.round(netFromLedger * 100) / 100
+        : Math.max(0, Math.round((params.previousSyncedAmount ?? 0) * 100) / 100);
+
+    const delta = Math.round((cleanTarget - alreadySynced) * 100) / 100;
+
+    // Resolve bank account (prefer existing tx bank account if reversing or caller didn't override)
+    const fallbackTxBankId =
+      existingTxs.length > 0 ? existingTxs[existingTxs.length - 1].bankAccountId : null;
+    const bankRef = await resolveSaleBankAccount(
+      params.userId,
+      params.bankAccountId ?? fallbackTxBankId
+    );
+
+    if (Math.abs(delta) < 0.01) {
+      const builder = await BuilderModel.findOne({ id: params.userId })
+        .select({ cashBalance: 1 })
+        .lean();
+      return {
+        transaction: null,
+        syncedAmount: alreadySynced,
+        deltaApplied: 0,
+        bankAccountId: bankRef.bankAccountId,
+        bankAccountName: bankRef.bankAccountName,
+        cashBalance: typeof builder?.cashBalance === 'number' ? builder.cashBalance : 0,
+      };
+    }
+
+    const direction = delta > 0 ? 'inflow' : 'reversal';
+    const absAmount = Math.abs(delta);
+    const txId = await getNextSequence('treasuryTransactions');
+
+    const created = await TreasuryTransactionModel.create({
+      id: txId,
+      userId: params.userId,
+      sourceType: params.sourceType,
+      sourceKey: params.sourceKey,
+      projectId: params.projectId,
+      projectName: params.projectName,
+      orderId: params.orderId,
+      stepId: params.stepId,
+      buyerId: params.buyerId,
+      buyerName: params.buyerName,
+      bankAccountId: bankRef.bankAccountId,
+      bankAccountName: bankRef.bankAccountName,
+      direction,
+      amount: absAmount,
+      currency: params.currency,
+      dateJalali: params.dateJalali,
+      description: params.description.slice(0, 300),
+    });
+
+    const accountsCount = await BankAccountModel.countDocuments({
+      userId: params.userId,
+    });
+
+    let cashBalance = 0;
+    if (bankRef.bankAccountId) {
+      await BankAccountModel.updateOne(
+        { id: bankRef.bankAccountId, userId: params.userId },
+        { $inc: { balance: delta } }
+      );
+      const synced = await syncBuilderCashFromBankAccounts(params.userId);
+      cashBalance = synced.cashBalance;
+    } else if (accountsCount > 0) {
+      const firstAcc = await BankAccountModel.findOne({ userId: params.userId })
+        .sort({ id: 1 })
+        .lean();
+      if (firstAcc) {
+        await BankAccountModel.updateOne(
+          { id: firstAcc.id, userId: params.userId },
+          { $inc: { balance: delta } }
+        );
+      }
+      const synced = await syncBuilderCashFromBankAccounts(params.userId);
+      cashBalance = synced.cashBalance;
+    } else {
+      cashBalance = await adjustLegacyBuilderCash(params.userId, delta);
+    }
+
+    return {
+      transaction: serializeTreasuryTransaction(created.toObject()),
+      syncedAmount: cleanTarget,
+      deltaApplied: delta,
+      bankAccountId: bankRef.bankAccountId,
+      bankAccountName: bankRef.bankAccountName,
+      cashBalance,
+    };
+  } catch (error) {
+    throw sanitizeDbError('syncProjectSaleTreasuryDelta', error);
+  }
+}
+
+/**
+ * Reverses all positive net Treasury inflows linked to a canceled project sale order.
+ */
+export async function reverseAllTreasuryTransactionsForOrder(params: {
+  userId: number;
+  orderId: number;
+  projectId: number;
+  projectName: string;
+  buyerId: number | null;
+  buyerName: string;
+  currency: ProjectCurrency;
+  dateJalali: string;
+}): Promise<{ reversedTotal: number; transactions: TreasuryTransaction[] }> {
+  try {
+    await connectToDatabase();
+    const existingTxs = await TreasuryTransactionModel.find({
+      userId: params.userId,
+      orderId: params.orderId,
+    })
+      .sort({ id: 1 })
+      .lean();
+
+    if (existingTxs.length === 0) {
+      return { reversedTotal: 0, transactions: [] };
+    }
+
+    const bySourceKey = new Map<
+      string,
+      {
+        sourceType: TreasuryTransactionSourceType;
+        stepId: number | null;
+        bankAccountId: number | null;
+        net: number;
+      }
+    >();
+
+    for (const tx of existingTxs) {
+      const prev = bySourceKey.get(tx.sourceKey) ?? {
+        sourceType: tx.sourceType,
+        stepId: tx.stepId ?? null,
+        bankAccountId: tx.bankAccountId ?? null,
+        net: 0,
+      };
+      prev.net += tx.direction === 'inflow' ? tx.amount : -tx.amount;
+      if (tx.bankAccountId) prev.bankAccountId = tx.bankAccountId;
+      bySourceKey.set(tx.sourceKey, prev);
+    }
+
+    const createdReversals: TreasuryTransaction[] = [];
+    let reversedTotal = 0;
+
+    for (const [sourceKey, entry] of bySourceKey.entries()) {
+      const netRounded = Math.round(entry.net * 100) / 100;
+      if (netRounded <= 0.01) continue;
+      const res = await syncProjectSaleTreasuryDelta({
+        userId: params.userId,
+        sourceType: entry.sourceType,
+        sourceKey,
+        projectId: params.projectId,
+        projectName: params.projectName,
+        orderId: params.orderId,
+        stepId: entry.stepId,
+        buyerId: params.buyerId,
+        buyerName: params.buyerName,
+        bankAccountId: entry.bankAccountId,
+        targetPaidAmount: 0,
+        previousSyncedAmount: netRounded,
+        currency: params.currency,
+        dateJalali: params.dateJalali,
+        description: `برگشت وجه به دلیل لغو قرارداد فروش #${params.orderId}${entry.stepId ? ` (مرحله ${entry.stepId})` : ''} — ${params.buyerName}`,
+      });
+      if (res.transaction) {
+        createdReversals.push(res.transaction);
+        reversedTotal += Math.abs(res.deltaApplied);
+      }
+    }
+
+    return { reversedTotal: Math.round(reversedTotal * 100) / 100, transactions: createdReversals };
+  } catch (error) {
+    throw sanitizeDbError('reverseAllTreasuryTransactionsForOrder', error);
   }
 }

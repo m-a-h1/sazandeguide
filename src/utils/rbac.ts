@@ -70,6 +70,12 @@ export const SECTION_DEFINITIONS: SectionDefinition[] = [
     adminOnly: true,
   },
   {
+    id: 'decision_chat',
+    label: 'مشاوره فروش یا نگهداری',
+    description: 'گفت‌وگوی تحلیلی فروش فوری یا نگهداری پروژه‌ها و املاک با محاسبات جریان نقد (مخصوص ادمین)',
+    adminOnly: true,
+  },
+  {
     id: 'reports',
     label: 'گزارش روزانه',
     description: 'ثبت گزارش کار روزانه با متن یا ضبط صدا، پیاده‌سازی و خلاصه‌سازی هوشمند',

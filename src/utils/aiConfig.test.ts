@@ -54,8 +54,9 @@ test('validateGapgptApiVersion and validateGapgptModel validate defaults and cus
 });
 
 test('validateGapgptTaskModels and resolveGapgptModelForTask support per-task overrides and fallback', () => {
-  assert.equal(AI_TASK_CATALOG.length, 4);
+  assert.equal(AI_TASK_CATALOG.length, 5);
   assert.equal(normalizeAiTaskKey('transcribeAudio'), 'transcribeAudio');
+  assert.equal(normalizeAiTaskKey('propertyDecisionChat'), 'propertyDecisionChat');
   assert.equal(normalizeAiTaskKey('unknownTask'), null);
 
   const checked = validateGapgptTaskModels({
@@ -63,6 +64,7 @@ test('validateGapgptTaskModels and resolveGapgptModelForTask support per-task ov
     suggestCategory: 'gemini-2.5-flash',
     summarizeReport: '',
     transcribeAudio: 'gpt-4o-transcribe',
+    propertyDecisionChat: 'gemini-2.5-pro',
   });
   assert.equal(checked.valid, true);
   assert.ok(checked.taskModels);
@@ -82,6 +84,10 @@ test('validateGapgptTaskModels and resolveGapgptModelForTask support per-task ov
   assert.equal(
     resolveGapgptModelForTask('gemini-2.5-pro', checked.taskModels, 'transcribeAudio'),
     'gpt-4o-transcribe'
+  );
+  assert.equal(
+    resolveGapgptModelForTask('gpt-4o-mini', checked.taskModels, 'propertyDecisionChat'),
+    'gemini-2.5-pro'
   );
 
   const invalid = validateGapgptTaskModels(

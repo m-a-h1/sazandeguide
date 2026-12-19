@@ -32,6 +32,11 @@ import {
 import { DEFAULT_BUYER_CATEGORY_NAME } from '../utils/counterparties';
 import { ensureDefaultBuyerCategory } from './counterpartiesRepo';
 import {
+  reverseAllTreasuryTransactionsForOrder,
+  syncProjectSaleTreasuryDelta,
+  TreasuryValidationError,
+} from './treasuryRepo';
+import {
   ProjectWaitlistEntryModel,
   type ProjectWaitlistEntryDoc,
 } from '../models/ProjectWaitlistEntry';
@@ -307,8 +312,20 @@ export function serializeShareOrder(
           paidDateJalali: s.paidDateJalali ?? '',
           paidAmount: typeof s.paidAmount === 'number' ? s.paidAmount : 0,
           notes: s.notes ?? '',
+          bankAccountId: typeof s.bankAccountId === 'number' ? s.bankAccountId : null,
+          bankAccountName: s.bankAccountName ?? '',
+          treasuryTransactionId:
+            typeof s.treasuryTransactionId === 'number' ? s.treasuryTransactionId : null,
+          treasurySyncedAmount:
+            typeof s.treasurySyncedAmount === 'number' ? s.treasurySyncedAmount : 0,
         }))
       : [],
+    bankAccountId: typeof doc.bankAccountId === 'number' ? doc.bankAccountId : null,
+    bankAccountName: doc.bankAccountName ?? '',
+    treasurySyncedAmount:
+      typeof doc.treasurySyncedAmount === 'number' ? doc.treasurySyncedAmount : 0,
+    treasuryTransactionId:
+      typeof doc.treasuryTransactionId === 'number' ? doc.treasuryTransactionId : null,
     saleDateJalali: doc.saleDateJalali,
     status: doc.status ?? 'active',
     notes: doc.notes ?? '',
@@ -1726,11 +1743,13 @@ export async function createProjectSaleOrder(params: {
   fallbackPhone?: string | null;
   buyerInput?: Record<string, unknown> | null;
   waitlistEntryId?: number | null;
+  bankAccountId?: number | null;
 }): Promise<{
   order: ProjectSaleOrder;
   buyer: ProjectBuyerAccount;
   unit: ProjectSaleUnit | null;
   waitlistEntry: ProjectWaitlistEntry | null;
+  treasurySyncedTotal?: number;
 }> {
   await connectToDatabase();
   const project = await requireBuilderProject(params.builderId, params.projectId);
@@ -2026,11 +2045,109 @@ export async function createProjectSaleOrder(params: {
     }
   }
 
+  // Automatically sync paid receipts to Treasury with traceable ledger records
+  let syncedOrderDoc = createdOrder.toObject();
+  let treasurySyncedTotal = 0;
+  try {
+    if (finalPaymentSteps.length > 0) {
+      const updatedSteps = [...finalPaymentSteps];
+      let resolvedBankId: number | null = params.bankAccountId ?? null;
+      let resolvedBankName = '';
+      for (let i = 0; i < updatedSteps.length; i++) {
+        const step = updatedSteps[i];
+        const targetPaid =
+          step.status === 'paid' ? (step.paidAmount > 0 ? step.paidAmount : step.amount) : 0;
+        if (targetPaid > 0) {
+          const syncRes = await syncProjectSaleTreasuryDelta({
+            userId: params.builderId,
+            sourceType: 'project_sale_step',
+            sourceKey: `order:${orderId}:step:${step.id}`,
+            projectId: project.id,
+            projectName: project.name,
+            orderId,
+            stepId: step.id,
+            buyerId: buyer.id,
+            buyerName: buyer.fullName,
+            bankAccountId: params.bankAccountId ?? null,
+            targetPaidAmount: targetPaid,
+            previousSyncedAmount: 0,
+            currency: project.currency,
+            dateJalali: step.paidDateJalali || orderData.saleDateJalali,
+            description: `دریافت مرحله ${step.stepNumber} (${step.title}) قرارداد فروش #${orderId} پروژه ${project.name} — ${buyer.fullName}`,
+          });
+          updatedSteps[i] = {
+            ...step,
+            bankAccountId: syncRes.bankAccountId,
+            bankAccountName: syncRes.bankAccountName,
+            treasuryTransactionId: syncRes.transaction?.id ?? null,
+            treasurySyncedAmount: syncRes.syncedAmount,
+          };
+          resolvedBankId = syncRes.bankAccountId;
+          resolvedBankName = syncRes.bankAccountName;
+          treasurySyncedTotal += syncRes.syncedAmount;
+        }
+      }
+      if (treasurySyncedTotal > 0) {
+        const patched = await ProjectShareOrderModel.findOneAndUpdate(
+          { builderId: params.builderId, projectId: params.projectId, id: orderId },
+          {
+            $set: {
+              paymentSteps: updatedSteps,
+              bankAccountId: resolvedBankId,
+              bankAccountName: resolvedBankName,
+              treasurySyncedAmount: treasurySyncedTotal,
+            },
+          },
+          { returnDocument: 'after' }
+        ).lean();
+        if (patched) syncedOrderDoc = patched;
+      }
+    } else if (finalPaidAmount > 0) {
+      const syncRes = await syncProjectSaleTreasuryDelta({
+        userId: params.builderId,
+        sourceType: 'project_sale_order',
+        sourceKey: `order:${orderId}`,
+        projectId: project.id,
+        projectName: project.name,
+        orderId,
+        stepId: null,
+        buyerId: buyer.id,
+        buyerName: buyer.fullName,
+        bankAccountId: params.bankAccountId ?? null,
+        targetPaidAmount: finalPaidAmount,
+        previousSyncedAmount: 0,
+        currency: project.currency,
+        dateJalali: orderData.saleDateJalali,
+        description: `دریافت وجه قرارداد فروش #${orderId} پروژه ${project.name} — ${buyer.fullName}`,
+      });
+      treasurySyncedTotal = syncRes.syncedAmount;
+      const patched = await ProjectShareOrderModel.findOneAndUpdate(
+        { builderId: params.builderId, projectId: params.projectId, id: orderId },
+        {
+          $set: {
+            bankAccountId: syncRes.bankAccountId,
+            bankAccountName: syncRes.bankAccountName,
+            treasuryTransactionId: syncRes.transaction?.id ?? null,
+            treasurySyncedAmount: syncRes.syncedAmount,
+          },
+        },
+        { returnDocument: 'after' }
+      ).lean();
+      if (patched) syncedOrderDoc = patched;
+    }
+  } catch (err) {
+    if (err instanceof TreasuryValidationError) {
+      throw new SalesValidationError(err.message);
+    }
+    throw err;
+  }
+
   return {
-    order: serializeShareOrder(createdOrder.toObject()),
+    order: serializeShareOrder(syncedOrderDoc),
     buyer,
     unit: updatedUnit,
     waitlistEntry: updatedWaitlistEntry,
+    treasurySyncedTotal,
   };
 }
 
@@ -2042,8 +2159,10 @@ export async function updateProjectSaleOrderPayment(params: {
   paymentStatus: ProjectSalePaymentStatus;
   paymentSteps?: unknown;
   notes?: string;
+  bankAccountId?: number | null;
 }): Promise<ProjectSaleOrder> {
   await connectToDatabase();
+  const project = await requireBuilderProject(params.builderId, params.projectId);
   const existing = await ProjectShareOrderModel.findOne({
     builderId: params.builderId,
     projectId: params.projectId,
@@ -2052,8 +2171,17 @@ export async function updateProjectSaleOrderPayment(params: {
   if (!existing) {
     throw new SalesNotFoundError('قرارداد فروش موردنظر یافت نشد.');
   }
+  if (existing.status === 'canceled') {
+    throw new SalesConflictError('قرارداد لغوشده قابل تغییر نیست.');
+  }
 
+  const serializedExisting = serializeShareOrder(existing);
+  const prevStepsMap = new Map(
+    (serializedExisting.paymentSteps ?? []).map((s) => [s.id, s])
+  );
   const updateFields: Record<string, unknown> = {};
+  let nextStepsForSync: ProjectSalePaymentStep[] | null = null;
+  let nextPaidForOrderSync: number | null = null;
 
   if (Array.isArray(params.paymentSteps)) {
     if (params.paymentSteps.length > 0) {
@@ -2066,7 +2194,17 @@ export async function updateProjectSaleOrderPayment(params: {
           checked.error ?? 'اطلاعات مراحل پرداخت معتبر نیست.'
         );
       }
-      updateFields.paymentSteps = checked.steps;
+      nextStepsForSync = checked.steps.map((s) => {
+        const prev = prevStepsMap.get(s.id);
+        return {
+          ...s,
+          bankAccountId: prev?.bankAccountId ?? params.bankAccountId ?? serializedExisting.bankAccountId ?? null,
+          bankAccountName: prev?.bankAccountName ?? serializedExisting.bankAccountName ?? '',
+          treasuryTransactionId: prev?.treasuryTransactionId ?? null,
+          treasurySyncedAmount: prev?.treasurySyncedAmount ?? 0,
+        };
+      });
+      updateFields.paymentSteps = nextStepsForSync;
       updateFields.paidAmount = checked.summary.paidAmount;
       updateFields.paymentStatus = checked.summary.paymentStatus;
     } else {
@@ -2074,15 +2212,109 @@ export async function updateProjectSaleOrderPayment(params: {
         throw new SalesValidationError('مبلغ پرداخت‌شده نامعتبر است.');
       }
       updateFields.paymentSteps = [];
-      updateFields.paidAmount = Math.round(params.paidAmount);
+      nextPaidForOrderSync = Math.round(params.paidAmount);
+      updateFields.paidAmount = nextPaidForOrderSync;
       updateFields.paymentStatus = params.paymentStatus;
     }
   } else {
     if (!Number.isFinite(params.paidAmount) || params.paidAmount < 0) {
       throw new SalesValidationError('مبلغ پرداخت‌شده نامعتبر است.');
     }
-    updateFields.paidAmount = Math.round(params.paidAmount);
+    nextPaidForOrderSync = Math.round(params.paidAmount);
+    updateFields.paidAmount = nextPaidForOrderSync;
     updateFields.paymentStatus = params.paymentStatus;
+  }
+
+  // Sync deltas to Treasury
+  try {
+    if (nextStepsForSync) {
+      let totalSynced = 0;
+      const syncedSteps = [...nextStepsForSync];
+      const nextStepIds = new Set(syncedSteps.map((s) => s.id));
+      for (const prevStep of serializedExisting.paymentSteps ?? []) {
+        if (!nextStepIds.has(prevStep.id) && (prevStep.treasurySyncedAmount ?? 0) > 0) {
+          await syncProjectSaleTreasuryDelta({
+            userId: params.builderId,
+            sourceType: 'project_sale_step',
+            sourceKey: `order:${existing.id}:step:${prevStep.id}`,
+            projectId: project.id,
+            projectName: project.name,
+            orderId: existing.id,
+            stepId: prevStep.id,
+            buyerId: existing.buyerId,
+            buyerName: existing.buyerName,
+            bankAccountId: prevStep.bankAccountId ?? params.bankAccountId ?? null,
+            targetPaidAmount: 0,
+            previousSyncedAmount: prevStep.treasurySyncedAmount ?? 0,
+            currency: project.currency,
+            dateJalali: getTodayJalali(),
+            description: `اصلاح/حذف مرحله پرداخت ${prevStep.stepNumber} قرارداد فروش #${existing.id}`,
+          });
+        }
+      }
+
+      for (let i = 0; i < syncedSteps.length; i++) {
+        const step = syncedSteps[i];
+        const targetPaid =
+          step.status === 'paid' ? (step.paidAmount > 0 ? step.paidAmount : step.amount) : 0;
+        const syncRes = await syncProjectSaleTreasuryDelta({
+          userId: params.builderId,
+          sourceType: 'project_sale_step',
+          sourceKey: `order:${existing.id}:step:${step.id}`,
+          projectId: project.id,
+          projectName: project.name,
+          orderId: existing.id,
+          stepId: step.id,
+          buyerId: existing.buyerId,
+          buyerName: existing.buyerName,
+          bankAccountId: params.bankAccountId ?? step.bankAccountId ?? serializedExisting.bankAccountId ?? null,
+          targetPaidAmount: targetPaid,
+          previousSyncedAmount: step.treasurySyncedAmount ?? 0,
+          currency: project.currency,
+          dateJalali: step.paidDateJalali || getTodayJalali(),
+          description: `به‌روزرسانی مرحله ${step.stepNumber} (${step.title}) قرارداد فروش #${existing.id} — ${existing.buyerName}`,
+        });
+        syncedSteps[i] = {
+          ...step,
+          bankAccountId: syncRes.bankAccountId,
+          bankAccountName: syncRes.bankAccountName,
+          treasuryTransactionId: syncRes.transaction?.id ?? step.treasuryTransactionId ?? null,
+          treasurySyncedAmount: syncRes.syncedAmount,
+        };
+        totalSynced += syncRes.syncedAmount;
+      }
+      updateFields.paymentSteps = syncedSteps;
+      updateFields.treasurySyncedAmount = totalSynced;
+    } else if (nextPaidForOrderSync !== null) {
+      const syncRes = await syncProjectSaleTreasuryDelta({
+        userId: params.builderId,
+        sourceType: 'project_sale_order',
+        sourceKey: `order:${existing.id}`,
+        projectId: project.id,
+        projectName: project.name,
+        orderId: existing.id,
+        stepId: null,
+        buyerId: existing.buyerId,
+        buyerName: existing.buyerName,
+        bankAccountId: params.bankAccountId ?? serializedExisting.bankAccountId ?? null,
+        targetPaidAmount: nextPaidForOrderSync,
+        previousSyncedAmount: serializedExisting.treasurySyncedAmount ?? 0,
+        currency: project.currency,
+        dateJalali: getTodayJalali(),
+        description: `به‌روزرسانی دریافتی قرارداد فروش #${existing.id} — ${existing.buyerName}`,
+      });
+      updateFields.bankAccountId = syncRes.bankAccountId;
+      updateFields.bankAccountName = syncRes.bankAccountName;
+      updateFields.treasurySyncedAmount = syncRes.syncedAmount;
+      if (syncRes.transaction) {
+        updateFields.treasuryTransactionId = syncRes.transaction.id;
+      }
+    }
+  } catch (err) {
+    if (err instanceof TreasuryValidationError) {
+      throw new SalesValidationError(err.message);
+    }
+    throw err;
   }
 
   if (typeof params.notes === 'string') {
@@ -2109,8 +2341,10 @@ export async function completeProjectSaleOrderStep(params: {
   orderId: number;
   stepId: number;
   paidDateJalali?: string;
+  bankAccountId?: number | null;
 }): Promise<ProjectSaleOrder> {
   await connectToDatabase();
+  const project = await requireBuilderProject(params.builderId, params.projectId);
   const existing = await ProjectShareOrderModel.findOne({
     builderId: params.builderId,
     projectId: params.projectId,
@@ -2141,6 +2375,37 @@ export async function completeProjectSaleOrderStep(params: {
     effectiveDate = parsedDate.normalized;
   }
 
+  const targetStep = steps[targetIdx];
+  let syncRes;
+  try {
+    syncRes = await syncProjectSaleTreasuryDelta({
+      userId: params.builderId,
+      sourceType: 'project_sale_step',
+      sourceKey: `order:${serialized.id}:step:${targetStep.id}`,
+      projectId: project.id,
+      projectName: project.name,
+      orderId: serialized.id,
+      stepId: targetStep.id,
+      buyerId: serialized.buyerId,
+      buyerName: serialized.buyerName,
+      bankAccountId:
+        params.bankAccountId ??
+        targetStep.bankAccountId ??
+        serialized.bankAccountId ??
+        null,
+      targetPaidAmount: targetStep.amount,
+      previousSyncedAmount: targetStep.treasurySyncedAmount ?? 0,
+      currency: project.currency,
+      dateJalali: effectiveDate,
+      description: `وصول مرحله ${targetStep.stepNumber} (${targetStep.title}) قرارداد فروش #${serialized.id} پروژه ${project.name} — ${serialized.buyerName}`,
+    });
+  } catch (err) {
+    if (err instanceof TreasuryValidationError) {
+      throw new SalesValidationError(err.message);
+    }
+    throw err;
+  }
+
   const nextSteps = steps.map((step, idx) =>
     idx === targetIdx
       ? {
@@ -2148,6 +2413,10 @@ export async function completeProjectSaleOrderStep(params: {
           status: 'paid' as const,
           paidAmount: step.amount,
           paidDateJalali: effectiveDate,
+          bankAccountId: syncRes.bankAccountId,
+          bankAccountName: syncRes.bankAccountName,
+          treasuryTransactionId: syncRes.transaction?.id ?? step.treasuryTransactionId ?? null,
+          treasurySyncedAmount: syncRes.syncedAmount,
         }
       : step
   );
@@ -2155,6 +2424,10 @@ export async function completeProjectSaleOrderStep(params: {
   const summary = computeOrderPaymentSummaryFromSteps(
     nextSteps,
     serialized.totalAmount
+  );
+  const totalSynced = nextSteps.reduce(
+    (sum, s) => sum + (typeof s.treasurySyncedAmount === 'number' ? s.treasurySyncedAmount : 0),
+    0
   );
 
   const updated = await ProjectShareOrderModel.findOneAndUpdate(
@@ -2168,6 +2441,7 @@ export async function completeProjectSaleOrderStep(params: {
         paymentSteps: nextSteps,
         paidAmount: summary.paidAmount,
         paymentStatus: summary.paymentStatus,
+        treasurySyncedAmount: totalSynced,
       },
     },
     { returnDocument: 'after' }
@@ -2183,8 +2457,13 @@ export async function cancelProjectSaleOrder(params: {
   builderId: number;
   projectId: number;
   orderId: number;
-}): Promise<{ order: ProjectSaleOrder; unit: ProjectSaleUnit | null }> {
+}): Promise<{
+  order: ProjectSaleOrder;
+  unit: ProjectSaleUnit | null;
+  treasuryReversedTotal?: number;
+}> {
   await connectToDatabase();
+  const project = await requireBuilderProject(params.builderId, params.projectId);
   const orderDoc = await ProjectShareOrderModel.findOne({
     builderId: params.builderId,
     projectId: params.projectId,
@@ -2195,8 +2474,19 @@ export async function cancelProjectSaleOrder(params: {
     throw new SalesNotFoundError('قرارداد فروش موردنظر یافت نشد.');
   }
   if (orderDoc.status === 'canceled') {
-    return { order: serializeShareOrder(orderDoc), unit: null };
+    return { order: serializeShareOrder(orderDoc), unit: null, treasuryReversedTotal: 0 };
   }
+
+  const reversal = await reverseAllTreasuryTransactionsForOrder({
+    userId: params.builderId,
+    orderId: orderDoc.id,
+    projectId: project.id,
+    projectName: project.name,
+    buyerId: orderDoc.buyerId,
+    buyerName: orderDoc.buyerName,
+    currency: project.currency,
+    dateJalali: getTodayJalali(),
+  });
 
   const updatedOrder = await ProjectShareOrderModel.findOneAndUpdate(
     {
@@ -2204,7 +2494,12 @@ export async function cancelProjectSaleOrder(params: {
       projectId: params.projectId,
       id: params.orderId,
     },
-    { $set: { status: 'canceled' } },
+    {
+      $set: {
+        status: 'canceled',
+        treasurySyncedAmount: 0,
+      },
+    },
     { returnDocument: 'after' }
   ).lean();
 
@@ -2233,6 +2528,7 @@ export async function cancelProjectSaleOrder(params: {
   return {
     order: serializeShareOrder(updatedOrder ?? orderDoc),
     unit: revertedUnit,
+    treasuryReversedTotal: reversal.reversedTotal,
   };
 }
 

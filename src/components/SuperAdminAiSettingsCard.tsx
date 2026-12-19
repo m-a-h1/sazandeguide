@@ -134,6 +134,7 @@ export function SuperAdminAiSettingsCard({
         suggestCategory: gapgptTaskModels.suggestCategory.trim(),
         summarizeReport: gapgptTaskModels.summarizeReport.trim(),
         transcribeAudio: gapgptTaskModels.transcribeAudio.trim(),
+        propertyDecisionChat: gapgptTaskModels.propertyDecisionChat.trim(),
       };
 
       const res = await fetch('/api/admin/ai-config', {

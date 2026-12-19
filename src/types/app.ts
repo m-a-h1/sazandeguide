@@ -217,6 +217,7 @@ export type AppSection =
   | 'projects'
   | 'project_sales'
   | 'properties'
+  | 'decision_chat'
   | 'reports'
   | 'admin_reports'
   | 'team'
@@ -741,6 +742,10 @@ export interface ProjectSalePaymentStep {
   paidDateJalali: string;
   paidAmount: number;
   notes: string;
+  bankAccountId?: number | null;
+  bankAccountName?: string;
+  treasuryTransactionId?: number | null;
+  treasurySyncedAmount?: number;
 }
 
 export interface ProjectSaleOrder {
@@ -760,6 +765,10 @@ export interface ProjectSaleOrder {
   paidAmount: number;
   paymentStatus: ProjectSalePaymentStatus;
   paymentSteps?: ProjectSalePaymentStep[];
+  bankAccountId?: number | null;
+  bankAccountName?: string;
+  treasurySyncedAmount?: number;
+  treasuryTransactionId?: number | null;
   saleDateJalali: string;
   status: ProjectSaleOrderStatus;
   notes: string;
@@ -894,6 +903,138 @@ export interface ProjectSalesWorkspacePayload {
   orders: ProjectSaleOrder[];
   waitlist: ProjectWaitlistEntry[];
   latestVersions?: PricingVersion[];
+}
+
+export interface TreasuryTransaction {
+  id: number;
+  userId: number;
+  sourceType: 'project_sale_order' | 'project_sale_step';
+  sourceKey: string;
+  projectId: number | null;
+  projectName: string;
+  orderId: number;
+  stepId: number | null;
+  buyerId: number | null;
+  buyerName: string;
+  bankAccountId: number | null;
+  bankAccountName: string;
+  direction: 'inflow' | 'reversal';
+  amount: number;
+  currency: ProjectCurrency;
+  dateJalali: string;
+  description: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type DecisionTargetType = 'project' | 'property_asset';
+
+export interface AlternativeOpportunityInput {
+  title: string;
+  capitalRequired: number | null;
+  expectedAnnualReturnPercent: number | null;
+  liquidityMonths: number | null;
+  notes: string;
+}
+
+export interface PropertyDecisionProfile {
+  id: number;
+  builderId: number;
+  targetType: DecisionTargetType;
+  targetId: number;
+  currency: ProjectCurrency;
+  ownershipSharePercent: number | null;
+  monthlyRentIncome: number | null;
+  monthlyHoldingCost: number | null;
+  remainingConstructionCost: number | null;
+  committedCashAmount: number | null;
+  annualDiscountRatePercent: number | null;
+  sellingCostPercent: number | null;
+  holdingHorizonMonths: number | null;
+  expectedAnnualAppreciationPercent: number | null;
+  currentEstimatedValue: number | null;
+  alternativeOpportunity: AlternativeOpportunityInput | null;
+  notes: string;
+  updatedBy: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type MarketEvidenceKind =
+  | 'asking_listing'
+  | 'actual_transaction'
+  | 'formal_offer';
+
+export type MarketEvidenceConfidence = 'high' | 'medium' | 'low';
+
+export interface MarketEvidencePaymentStep {
+  title: string;
+  amount: number;
+  dueDateJalali: string;
+  confirmed: boolean;
+}
+
+export interface PropertyMarketEvidence {
+  id: number;
+  builderId: number;
+  targetType: DecisionTargetType;
+  targetId: number;
+  kind: MarketEvidenceKind;
+  title: string;
+  priceTotal: number | null;
+  pricePerSqm: number | null;
+  areaSqm: number | null;
+  floorNumber: number | null;
+  locationText: string;
+  currency: ProjectCurrency;
+  evidenceDateJalali: string;
+  paymentTerms: string;
+  paymentSteps: MarketEvidencePaymentStep[];
+  sourceName: string;
+  confidence: MarketEvidenceConfidence;
+  notes: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface DecisionChatPendingUpdate {
+  id: string;
+  status: 'pending' | 'confirmed' | 'rejected';
+  summary: string;
+  proposedChanges: Record<
+    string,
+    string | number | null | AlternativeOpportunityInput
+  >;
+  appliedAt?: string | null;
+}
+
+export interface DecisionChatToolCitation {
+  toolName: string;
+  label: string;
+  sourceType: 'recorded_fact' | 'user_input' | 'calculation';
+  asOfDateJalali: string;
+}
+
+export interface DecisionChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+  citations?: DecisionChatToolCitation[];
+  pendingUpdate?: DecisionChatPendingUpdate | null;
+}
+
+export interface DecisionChatThread {
+  id: number;
+  builderId: number;
+  actorId: number;
+  targetType: DecisionTargetType;
+  targetId: number;
+  targetTitle: string;
+  title: string;
+  messages: DecisionChatMessage[];
+  createdAt: string;
+  updatedAt: string;
 }
 
 

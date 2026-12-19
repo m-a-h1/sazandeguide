@@ -66,6 +66,12 @@ export async function POST(request: NextRequest) {
       obj.buyer && typeof obj.buyer === 'object' && !Array.isArray(obj.buyer)
         ? (obj.buyer as Record<string, unknown>)
         : null;
+    const bankAccountId =
+      obj.bankAccountId !== undefined &&
+      obj.bankAccountId !== null &&
+      obj.bankAccountId !== ''
+        ? parsePositiveIntId(String(obj.bankAccountId))
+        : null;
 
     const result = await createProjectSaleOrder({
       builderId: auth.dbUserId,
@@ -76,6 +82,7 @@ export async function POST(request: NextRequest) {
       fallbackPhone,
       buyerInput,
       waitlistEntryId,
+      bankAccountId,
     });
 
     return NextResponse.json(result, { status: 201 });
@@ -124,6 +131,13 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json(result);
     }
 
+    const bankAccountId =
+      obj.bankAccountId !== undefined &&
+      obj.bankAccountId !== null &&
+      obj.bankAccountId !== ''
+        ? parsePositiveIntId(String(obj.bankAccountId))
+        : null;
+
     if (obj.action === 'complete_step') {
       const stepId = parsePositiveIntId(String(obj.stepId ?? ''));
       if (!stepId) {
@@ -141,6 +155,7 @@ export async function PATCH(request: NextRequest) {
           typeof obj.paidDateJalali === 'string'
             ? obj.paidDateJalali
             : undefined,
+        bankAccountId,
       });
       return NextResponse.json({ order });
     }
@@ -163,6 +178,7 @@ export async function PATCH(request: NextRequest) {
         ? obj.paymentSteps
         : undefined,
       notes: typeof obj.notes === 'string' ? obj.notes : undefined,
+      bankAccountId,
     });
     return NextResponse.json({ order });
   } catch (error) {

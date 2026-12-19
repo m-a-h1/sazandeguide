@@ -23,6 +23,10 @@ export interface ProjectShareOrderDoc {
   paidAmount: number;
   paymentStatus: ProjectSalePaymentStatus;
   paymentSteps: ProjectSalePaymentStep[];
+  bankAccountId?: number | null;
+  bankAccountName?: string;
+  treasurySyncedAmount?: number;
+  treasuryTransactionId?: number | null;
   saleDateJalali: string;
   status: ProjectSaleOrderStatus;
   notes: string;
@@ -41,6 +45,10 @@ const PaymentStepSubSchema = new Schema<ProjectSalePaymentStep>(
     paidDateJalali: { type: String, default: '' },
     paidAmount: { type: Number, default: 0 },
     notes: { type: String, default: '' },
+    bankAccountId: { type: Number, default: null },
+    bankAccountName: { type: String, default: '' },
+    treasuryTransactionId: { type: Number, default: null },
+    treasurySyncedAmount: { type: Number, default: 0 },
   },
   { _id: false }
 );
@@ -67,6 +75,10 @@ const ProjectShareOrderSchema = new Schema<ProjectShareOrderDoc>(
       default: 'pending',
     },
     paymentSteps: { type: [PaymentStepSubSchema], default: [] },
+    bankAccountId: { type: Number, default: null },
+    bankAccountName: { type: String, default: '' },
+    treasurySyncedAmount: { type: Number, default: 0 },
+    treasuryTransactionId: { type: Number, default: null },
     saleDateJalali: { type: String, required: true },
     status: {
       type: String,

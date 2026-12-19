@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'construction-cost-pwa-v3';
+const CACHE_VERSION = 'construction-cost-pwa-v4';
 const OFFLINE_URL = '/offline.html';
 const PRECACHE_ASSETS = [
   OFFLINE_URL,
@@ -115,5 +115,97 @@ self.addEventListener('fetch', (event) => {
         return response;
       });
     })
+  );
+});
+
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'گزارش جدید ثبت شد',
+    body: 'یک گزارش روزانه جدید برای بررسی شما ثبت شده است.',
+    url: '/dashboard?section=admin_reports',
+    tag: 'daily-report',
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === 'object') {
+        payload = {
+          title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title : payload.title,
+          body: typeof parsed.body === 'string' && parsed.body.trim() ? parsed.body : payload.body,
+          url: typeof parsed.url === 'string' && parsed.url.trim() ? parsed.url : payload.url,
+          tag: typeof parsed.tag === 'string' && parsed.tag.trim() ? parsed.tag : payload.tag,
+        };
+      }
+    } catch {
+      try {
+        const text = event.data.text();
+        if (text && text.trim()) {
+          payload.body = text.trim();
+        }
+      } catch {}
+    }
+  }
+
+  let safeUrl = '/dashboard?section=admin_reports';
+  try {
+    const resolved = new URL(payload.url, self.location.origin);
+    if (resolved.origin === self.location.origin) {
+      safeUrl = `${resolved.pathname}${resolved.search}${resolved.hash}`;
+    }
+  } catch {}
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: '/pwa-192x192.png',
+      badge: '/pwa-192x192.png',
+      dir: 'rtl',
+      lang: 'fa',
+      tag: payload.tag,
+      renotify: true,
+      data: { url: safeUrl },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const rawUrl =
+    event.notification.data && typeof event.notification.data.url === 'string'
+      ? event.notification.data.url
+      : '/dashboard?section=admin_reports';
+
+  let targetUrl = '/dashboard?section=admin_reports';
+  try {
+    const resolved = new URL(rawUrl, self.location.origin);
+    if (resolved.origin === self.location.origin) {
+      targetUrl = `${resolved.pathname}${resolved.search}${resolved.hash}`;
+    }
+  } catch {}
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then(async (clientList) => {
+        for (const client of clientList) {
+          try {
+            const clientUrl = new URL(client.url);
+            if (clientUrl.origin === self.location.origin) {
+              client.postMessage({
+                type: 'OPEN_SECTION',
+                section: 'admin_reports',
+              });
+              if ('focus' in client) {
+                return client.focus();
+              }
+            }
+          } catch {}
+        }
+        if (self.clients.openWindow) {
+          return self.clients.openWindow(targetUrl);
+        }
+        return undefined;
+      })
   );
 });

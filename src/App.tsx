@@ -20,6 +20,7 @@ import {
   PieChart,
   Plus,
   ReceiptText,
+  Scale,
   Share2,
   ShieldAlert,
   Sliders,
@@ -60,7 +61,9 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { ProjectSalesView } from './components/ProjectSalesView';
 import { PropertiesView } from './components/PropertiesView';
+import { PropertyDecisionChatView } from './components/PropertyDecisionChatView';
 import { SettingsView } from './components/SettingsView';
+import { AdminPushPromptHost } from './components/ReportPushNotificationControl';
 
 const NAV_ITEMS: Array<{
   id: AppSection;
@@ -79,6 +82,7 @@ const NAV_ITEMS: Array<{
   { id: 'projects', label: 'مدیریت پروژه‌ها', icon: Building2 },
   { id: 'project_sales', label: 'فروش پروژه و سهام', icon: PieChart },
   { id: 'properties', label: 'املاک و دارایی‌ها', icon: Briefcase },
+  { id: 'decision_chat', label: 'مشاوره فروش یا نگهداری', icon: Scale },
   { id: 'reports', label: 'گزارش روزانه', icon: Mic },
   { id: 'admin_reports', label: 'گزارش‌های کاربران', icon: ClipboardCheck },
   { id: 'team', label: 'کاربران و نقش‌ها', icon: UserCog },
@@ -170,6 +174,39 @@ function MainWorkspaceShell() {
       }
     } catch {}
   }, [user]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const requested = params.get('section') as AppSection | null;
+      if (requested && allowedSections.includes(requested)) {
+        setSection(requested);
+        params.delete('section');
+        const nextSearch = params.toString();
+        const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', nextUrl);
+      }
+    } catch {}
+
+    if (!('serviceWorker' in navigator)) return;
+    const handleSwMessage = (event: MessageEvent) => {
+      const data = event.data;
+      if (
+        data &&
+        typeof data === 'object' &&
+        data.type === 'OPEN_SECTION' &&
+        typeof data.section === 'string' &&
+        allowedSections.includes(data.section as AppSection)
+      ) {
+        setSection(data.section as AppSection);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+    };
+  }, [allowedSections]);
 
   const handleNavClick = (target: AppSection) => {
     if (
@@ -402,7 +439,9 @@ function MainWorkspaceShell() {
                         ? 'بررسی گزارش‌های کاربران'
                         : section === 'properties'
                           ? 'املاک و دارایی‌ها (محرمانه)'
-                          : section === 'project_sales'
+                          : section === 'decision_chat'
+                            ? 'مشاوره تصمیم‌گیری فروش یا نگهداری'
+                            : section === 'project_sales'
                             ? 'فروش پروژه، سهام و لیست انتظار'
                             : section === 'shared_folders'
                               ? 'پوشه‌های اشتراکی و همگام‌سازی زنده'
@@ -467,6 +506,7 @@ function MainWorkspaceShell() {
             ) : section === 'reports' ||
               section === 'admin_reports' ||
               section === 'properties' ||
+              section === 'decision_chat' ||
               section === 'project_sales' ||
               section === 'settings' ||
               section === 'shared_folders' ? null : (section === 'detailed' || !allowedSections.includes('expenses')) &&
@@ -667,6 +707,12 @@ function MainWorkspaceShell() {
               {section === 'properties' &&
                 allowedSections.includes('properties') && <PropertiesView />}
 
+              {section === 'decision_chat' && isWorkspaceAdmin && (
+                <PropertyDecisionChatView
+                  onOpenPropertiesVault={() => handleNavClick('properties')}
+                />
+              )}
+
               {section === 'reports' && allowedSections.includes('reports') && (
                 <UserReportsView />
               )}
@@ -772,6 +818,10 @@ function MainWorkspaceShell() {
       />
 
       <SharedFolderWindowHost />
+
+      {isWorkspaceAdmin && user?.actorType === 'builder_admin' && (
+        <AdminPushPromptHost />
+      )}
     </div>
   );
 }

@@ -48,7 +48,13 @@ export function getLatestPricingVersionForProject(
   let latest: PricingVersion | null = null;
   for (const v of versions) {
     if (v.projectId !== projectId) continue;
-    if (!latest || v.id > latest.id) {
+    if (!latest) {
+      latest = v;
+      continue;
+    }
+    const vDate = normalizeDigits(v.versionDateJalali ?? '').trim();
+    const lDate = normalizeDigits(latest.versionDateJalali ?? '').trim();
+    if (vDate > lDate || (vDate === lDate && v.id > latest.id)) {
       latest = v;
     }
   }
