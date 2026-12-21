@@ -71,6 +71,8 @@ export function useReportPushNotifications(options?: {
   const isBuilderAdmin = Boolean(
     user?.isWorkspaceAdmin && user?.actorType === 'builder_admin'
   );
+  const canUsePush =
+    user?.actorType === 'builder_admin' || user?.actorType === 'team_user';
   const username = user?.username ?? null;
 
   const [supported, setSupported] = useState(true);
@@ -98,7 +100,7 @@ export function useReportPushNotifications(options?: {
   }, []);
 
   const refresh = useCallback(async () => {
-    if (!enabled || !isBuilderAdmin) {
+    if (!enabled || !canUsePush) {
       setLoading(false);
       return;
     }
@@ -171,14 +173,14 @@ export function useReportPushNotifications(options?: {
     } finally {
       setLoading(false);
     }
-  }, [enabled, isBuilderAdmin, getAuthHeaders]);
+  }, [enabled, canUsePush, getAuthHeaders]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
 
   useEffect(() => {
-    if (!enabled || !isBuilderAdmin || typeof window === 'undefined') return;
+    if (!enabled || !canUsePush || typeof window === 'undefined') return;
     const handleSyncEvent = () => {
       setDismissed(readDismissed(username));
       void refresh();
@@ -187,7 +189,7 @@ export function useReportPushNotifications(options?: {
     return () => {
       window.removeEventListener(PUSH_STATE_EVENT, handleSyncEvent);
     };
-  }, [enabled, isBuilderAdmin, username, refresh]);
+  }, [enabled, canUsePush, username, refresh]);
 
   const enable = useCallback(async (): Promise<boolean> => {
     if (!supported || !isSecure || !configured || !publicKey) return false;

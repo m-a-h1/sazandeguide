@@ -14,6 +14,7 @@ import {
   type AllowedAudioMime,
 } from '../utils/dailyReport';
 import { getActiveAiClient, isActiveAiConfigured } from './aiClient';
+import { processReportForBuildAssistant } from './executiveAssistantEngine';
 import { loadReportAudioBuffer } from './reportAudio';
 
 const globalForReportJobs = globalThis as unknown as {
@@ -244,6 +245,16 @@ export function enqueueReportAudioProcessing(params: {
         transcriptionStatus: aiResult.status,
         transcriptionError: aiResult.error,
       });
+
+      try {
+        await processReportForBuildAssistant({
+          builderId: params.builderId,
+          reportId: params.reportId,
+          source: 'ai_summary',
+        });
+      } catch (progErr) {
+        console.warn('[build-assistant] audio summary analysis failed:', progErr);
+      }
     } catch (err: unknown) {
       console.error('Background audio report AI job failed:', err);
       try {
@@ -257,6 +268,13 @@ export function enqueueReportAudioProcessing(params: {
       } catch (updateErr) {
         console.error('Failed updating error state on report:', updateErr);
       }
+      try {
+        await processReportForBuildAssistant({
+          builderId: params.builderId,
+          reportId: params.reportId,
+          source: 'created',
+        });
+      } catch {}
     } finally {
       jobs.delete(params.reportId);
     }
@@ -291,8 +309,24 @@ export function enqueueReportTextSummary(params: {
           transcriptionError: '',
         });
       }
+      try {
+        await processReportForBuildAssistant({
+          builderId: params.builderId,
+          reportId: params.reportId,
+          source: 'ai_summary',
+        });
+      } catch (progErr) {
+        console.warn('[build-assistant] text summary analysis failed:', progErr);
+      }
     } catch {
-      // Optional text summary; ignore background error
+      // Optional text summary; still analyze raw notes for build progress
+      try {
+        await processReportForBuildAssistant({
+          builderId: params.builderId,
+          reportId: params.reportId,
+          source: 'created',
+        });
+      } catch {}
     } finally {
       jobs.delete(params.reportId);
     }

@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'construction-cost-pwa-v4';
+const CACHE_VERSION = 'construction-cost-pwa-v6';
 const OFFLINE_URL = '/offline.html';
 const PRECACHE_ASSETS = [
   OFFLINE_URL,
@@ -177,10 +177,30 @@ self.addEventListener('notificationclick', (event) => {
       : '/dashboard?section=admin_reports';
 
   let targetUrl = '/dashboard?section=admin_reports';
+  let assistantPayload = null;
   try {
     const resolved = new URL(rawUrl, self.location.origin);
     if (resolved.origin === self.location.origin) {
       targetUrl = `${resolved.pathname}${resolved.search}${resolved.hash}`;
+      if (resolved.searchParams.get('assistant') === '1') {
+        const messageIdRaw = resolved.searchParams.get('messageId');
+        const projectIdRaw = resolved.searchParams.get('projectId');
+        const tabRaw = resolved.searchParams.get('tab');
+        assistantPayload = {
+          type: 'OPEN_ASSISTANT',
+          messageId: messageIdRaw ? Number(messageIdRaw) || null : null,
+          projectId:
+            projectIdRaw === 'general'
+              ? 'general'
+              : projectIdRaw
+                ? Number(projectIdRaw) || null
+                : null,
+          tab:
+            tabRaw === 'chat' || tabRaw === 'workflow' || tabRaw === 'library'
+              ? tabRaw
+              : 'inbox',
+        };
+      }
     }
   } catch {}
 
@@ -192,10 +212,14 @@ self.addEventListener('notificationclick', (event) => {
           try {
             const clientUrl = new URL(client.url);
             if (clientUrl.origin === self.location.origin) {
-              client.postMessage({
-                type: 'OPEN_SECTION',
-                section: 'admin_reports',
-              });
+              if (assistantPayload) {
+                client.postMessage(assistantPayload);
+              } else {
+                client.postMessage({
+                  type: 'OPEN_SECTION',
+                  section: 'admin_reports',
+                });
+              }
               if ('focus' in client) {
                 return client.focus();
               }

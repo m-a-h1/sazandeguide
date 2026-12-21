@@ -1,16 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { sendTestPushToAdmin } from '../../../../lib/webPush';
+import { sendTestPushToActor } from '../../../../lib/webPush';
 import { handleRouteError, requireAuth } from '../../../../lib/serverAuth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
-  const { auth, response } = await requireAuth(request, { requireAdmin: true });
+  const { auth, response } = await requireAuth(request);
   if (response || !auth) return response!;
+  if (auth.actorType === 'superadmin') {
+    return NextResponse.json({ error: 'مجاز نیست.' }, { status: 403 });
+  }
 
   try {
-    const result = await sendTestPushToAdmin(auth.dbUserId);
+    const result = await sendTestPushToActor({
+      builderId: auth.dbUserId,
+      actorType: auth.actorType,
+      actorId: auth.actorId,
+    });
     if (!result.configured) {
       return NextResponse.json(
         {

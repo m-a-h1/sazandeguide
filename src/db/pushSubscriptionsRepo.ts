@@ -5,8 +5,11 @@ import {
 } from '../models/PushSubscription';
 import type { PushSubscriptionPayload } from '../utils/webPush';
 
-export async function upsertAdminPushSubscription(params: {
+export type PushActorType = 'builder_admin' | 'team_user';
+
+export async function upsertActorPushSubscription(params: {
   builderId: number;
+  actorType: PushActorType;
   actorId: number;
   subscription: PushSubscriptionPayload;
   userAgent?: string;
@@ -19,7 +22,7 @@ export async function upsertAdminPushSubscription(params: {
       $set: {
         builderId: params.builderId,
         actorId: params.actorId,
-        actorType: 'builder_admin',
+        actorType: params.actorType,
         endpoint: params.subscription.endpoint,
         keys: {
           p256dh: params.subscription.keys.p256dh,
@@ -33,8 +36,9 @@ export async function upsertAdminPushSubscription(params: {
   return doc!;
 }
 
-export async function deleteAdminPushSubscriptionByEndpoint(params: {
+export async function deleteActorPushSubscriptionByEndpoint(params: {
   builderId: number;
+  actorType: PushActorType;
   actorId: number;
   endpoint: string;
 }): Promise<boolean> {
@@ -42,10 +46,76 @@ export async function deleteAdminPushSubscriptionByEndpoint(params: {
   const res = await PushSubscriptionModel.deleteOne({
     builderId: params.builderId,
     actorId: params.actorId,
-    actorType: 'builder_admin',
+    actorType: params.actorType,
     endpoint: params.endpoint,
   });
   return res.deletedCount > 0;
+}
+
+export async function listActorPushSubscriptions(params: {
+  builderId: number;
+  actorType: PushActorType;
+  actorId: number;
+}): Promise<PushSubscriptionDoc[]> {
+  await connectToDatabase();
+  return PushSubscriptionModel.find({
+    builderId: params.builderId,
+    actorType: params.actorType,
+    actorId: params.actorId,
+  }).lean();
+}
+
+export async function countActorPushSubscriptions(params: {
+  builderId: number;
+  actorType: PushActorType;
+  actorId: number;
+}): Promise<number> {
+  await connectToDatabase();
+  return PushSubscriptionModel.countDocuments({
+    builderId: params.builderId,
+    actorId: params.actorId,
+    actorType: params.actorType,
+  });
+}
+
+export async function hasActorPushSubscriptionEndpoint(params: {
+  builderId: number;
+  actorType: PushActorType;
+  actorId: number;
+  endpoint: string;
+}): Promise<boolean> {
+  await connectToDatabase();
+  const found = await PushSubscriptionModel.exists({
+    builderId: params.builderId,
+    actorId: params.actorId,
+    actorType: params.actorType,
+    endpoint: params.endpoint,
+  });
+  return Boolean(found);
+}
+
+// Legacy admin wrappers preserved for existing callers
+export async function upsertAdminPushSubscription(params: {
+  builderId: number;
+  actorId: number;
+  subscription: PushSubscriptionPayload;
+  userAgent?: string;
+}): Promise<PushSubscriptionDoc> {
+  return upsertActorPushSubscription({
+    ...params,
+    actorType: 'builder_admin',
+  });
+}
+
+export async function deleteAdminPushSubscriptionByEndpoint(params: {
+  builderId: number;
+  actorId: number;
+  endpoint: string;
+}): Promise<boolean> {
+  return deleteActorPushSubscriptionByEndpoint({
+    ...params,
+    actorType: 'builder_admin',
+  });
 }
 
 export async function listAdminPushSubscriptions(
@@ -62,11 +132,10 @@ export async function countAdminPushSubscriptions(
   builderId: number,
   actorId: number
 ): Promise<number> {
-  await connectToDatabase();
-  return PushSubscriptionModel.countDocuments({
+  return countActorPushSubscriptions({
     builderId,
-    actorId,
     actorType: 'builder_admin',
+    actorId,
   });
 }
 
@@ -75,14 +144,12 @@ export async function hasAdminPushSubscriptionEndpoint(
   actorId: number,
   endpoint: string
 ): Promise<boolean> {
-  await connectToDatabase();
-  const found = await PushSubscriptionModel.exists({
+  return hasActorPushSubscriptionEndpoint({
     builderId,
-    actorId,
     actorType: 'builder_admin',
+    actorId,
     endpoint,
   });
-  return Boolean(found);
 }
 
 export async function removeStalePushSubscription(

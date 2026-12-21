@@ -6,8 +6,11 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
-  const { auth, response } = await requireAuth(request, { requireAdmin: true });
+  const { auth, response } = await requireAuth(request);
   if (response || !auth) return response!;
+  if (auth.actorType === 'superadmin') {
+    return NextResponse.json({ configured: false, publicKey: null });
+  }
 
   const configured = isWebPushConfigured();
   return NextResponse.json(

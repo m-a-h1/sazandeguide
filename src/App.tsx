@@ -10,6 +10,7 @@ import {
   FolderKanban,
   FolderOpen,
   GitCompare,
+  GitFork,
   HardDrive,
   KeyRound,
   Landmark,
@@ -64,6 +65,8 @@ import { PropertiesView } from './components/PropertiesView';
 import { PropertyDecisionChatView } from './components/PropertyDecisionChatView';
 import { SettingsView } from './components/SettingsView';
 import { AdminPushPromptHost } from './components/ReportPushNotificationControl';
+import { ExecutiveAssistantWidget } from './components/ExecutiveAssistantWidget';
+import { BuildProcessAssistantView } from './components/BuildProcessAssistantView';
 
 const NAV_ITEMS: Array<{
   id: AppSection;
@@ -80,6 +83,7 @@ const NAV_ITEMS: Array<{
   { id: 'media', label: 'فایل‌ها و رسانه', icon: FolderOpen },
   { id: 'shared_folders', label: 'پوشه‌های اشتراکی', icon: Share2 },
   { id: 'projects', label: 'مدیریت پروژه‌ها', icon: Building2 },
+  { id: 'build_process', label: 'نقشه فرایند ساخت (۰ تا ۱۰۰)', icon: GitFork },
   { id: 'project_sales', label: 'فروش پروژه و سهام', icon: PieChart },
   { id: 'properties', label: 'املاک و دارایی‌ها', icon: Briefcase },
   { id: 'decision_chat', label: 'مشاوره فروش یا نگهداری', icon: Scale },
@@ -445,7 +449,9 @@ function MainWorkspaceShell() {
                             ? 'فروش پروژه، سهام و لیست انتظار'
                             : section === 'shared_folders'
                               ? 'پوشه‌های اشتراکی و همگام‌سازی زنده'
-                              : section === 'media'
+                              : section === 'build_process'
+                                ? `${activeProject ? `${activeProject.name} — ` : ''}نقشه فرایند ساخت (۰ تا ۱۰۰)`
+                                : section === 'media'
                                 ? `${activeProject ? `${activeProject.name} — ` : ''}فایل‌ها و رسانه`
                                 : section === 'settings'
                                   ? 'تنظیمات'
@@ -511,6 +517,7 @@ function MainWorkspaceShell() {
               section === 'decision_chat' ||
               section === 'project_sales' ||
               section === 'settings' ||
+              section === 'build_process' ||
               section === 'shared_folders' ? null : (section === 'detailed' || !allowedSections.includes('expenses')) &&
               allowedSections.includes('detailed') ? (
               <button
@@ -701,6 +708,11 @@ function MainWorkspaceShell() {
                 />
               )}
 
+              {section === 'build_process' &&
+                allowedSections.includes('build_process') && (
+                  <BuildProcessAssistantView />
+                )}
+
               {section === 'project_sales' &&
                 allowedSections.includes('project_sales') && (
                   <ProjectSalesView />
@@ -824,6 +836,15 @@ function MainWorkspaceShell() {
       {isWorkspaceAdmin && user?.actorType === 'builder_admin' && (
         <AdminPushPromptHost />
       )}
+
+      {allowedSections.includes('build_process') &&
+        user?.actorType !== 'superadmin' && (
+          <ExecutiveAssistantWidget
+            activeProjectId={activeProjectId}
+            projects={projects}
+            onOpenBuildProcessPage={() => handleNavClick('build_process')}
+          />
+        )}
     </div>
   );
 }

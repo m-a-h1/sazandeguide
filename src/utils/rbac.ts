@@ -59,6 +59,11 @@ export const SECTION_DEFINITIONS: SectionDefinition[] = [
     description: 'ایجاد، ویرایش مشخصات فنی/مالی و مدیریت پروژه‌های مجموعه',
   },
   {
+    id: 'build_process',
+    label: 'نقشه فرایند ساخت (۰ تا ۱۰۰)',
+    description: 'نقشه درختی فرایند ساخت پروژه از صفر تا صد، مدیریت وابستگی‌ها، زمان‌بندی، یادآوری‌ها و دستیار اجرایی',
+  },
+  {
     id: 'project_sales',
     label: 'فروش پروژه و سهام',
     description: 'فروش سهمی و واحدی پروژه‌ها، قیمت‌گذاری طبقات، سهامداران و لیست انتظار',
@@ -149,6 +154,7 @@ export const ROLE_PRESET_TEMPLATES: RolePresetTemplate[] = [
       'media',
       'shared_folders',
       'projects',
+      'build_process',
       'project_sales',
       'reports',
     ],

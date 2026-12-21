@@ -18,6 +18,8 @@ export function SettingsView() {
   const isBuilderAdmin = Boolean(
     user?.isWorkspaceAdmin && user?.actorType === 'builder_admin'
   );
+  const canUsePush =
+    user?.actorType === 'builder_admin' || user?.actorType === 'team_user';
   const storageKey = `builder_app_font_scale_${user?.username || 'guest'}`;
 
   const [currentScale, setCurrentScale] = useState<number>(1.0);
@@ -60,7 +62,7 @@ export function SettingsView() {
             <h1 className="text-lg font-bold text-slate-900">تنظیمات</h1>
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            مدیریت نمایش، اندازه فونت و{isBuilderAdmin ? ' تنظیمات اعلان‌های فوری گزارش‌ها' : ' ترجیحات کاربری این دستگاه'}.
+            مدیریت نمایش، اندازه فونت و{canUsePush ? ' تنظیمات اعلان‌های فوری اختصاصی حساب شما' : ' ترجیحات کاربری این دستگاه'}.
           </p>
         </div>
         {savedMessage && (
@@ -71,14 +73,16 @@ export function SettingsView() {
         )}
       </div>
 
-      {isBuilderAdmin && (
+      {canUsePush && (
         <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
           <div className="flex items-center gap-2 border-b border-slate-100 pb-4">
             <Bell className="h-5 w-5 text-slate-700" />
             <div>
-              <h2 className="text-sm font-bold text-slate-900">اعلان‌های فوری (Push)</h2>
+              <h2 className="text-sm font-bold text-slate-900">اعلان‌های فوری (Push) اختصاصی کاربر</h2>
               <p className="mt-0.5 text-[11px] text-slate-500">
-                دریافت اعلان مرورگر هنگام ثبت گزارش روزانه جدید توسط کاربران تیم.
+                {isBuilderAdmin
+                  ? 'دریافت اعلان ثبت گزارش جدید کاربران و پیام‌های دستیار فرایند ساخت (فقط زمانی که داخل چت نیستید و فقط برای حساب خودتان).'
+                  : 'دریافت اعلان پیام‌ها و پرسش‌های دستیار فرایند ساخت فقط برای حساب کاربری شما و فقط زمانی که در صفحه چت نیستید.'}
               </p>
             </div>
           </div>

@@ -1,8 +1,11 @@
 import * as webPush from 'web-push';
 import {
+  listActorPushSubscriptions,
   listAdminPushSubscriptions,
   removeStalePushSubscription,
+  type PushActorType,
 } from '../db/pushSubscriptionsRepo';
+import type { PushSubscriptionDoc } from '../models/PushSubscription';
 import {
   buildNewReportPushPayload,
   buildTestPushPayload,
@@ -48,8 +51,8 @@ function ensureVapidConfigured(): boolean {
   return true;
 }
 
-export async function sendPushPayloadToAdmins(
-  builderId: number,
+async function deliverToSubscriptions(
+  subscriptions: PushSubscriptionDoc[],
   payload: ReportPushNotificationPayload
 ): Promise<{
   configured: boolean;
@@ -68,7 +71,6 @@ export async function sendPushPayloadToAdmins(
     };
   }
 
-  const subscriptions = await listAdminPushSubscriptions(builderId);
   if (subscriptions.length === 0) {
     return {
       configured: true,
@@ -123,6 +125,46 @@ export async function sendPushPayloadToAdmins(
   };
 }
 
+export async function sendPushPayloadToActor(params: {
+  builderId: number;
+  actorType: PushActorType;
+  actorId: number;
+  payload: ReportPushNotificationPayload;
+}) {
+  if (!ensureVapidConfigured()) {
+    return {
+      configured: false,
+      totalSubscriptions: 0,
+      sent: 0,
+      failed: 0,
+      removedStale: 0,
+    };
+  }
+  const subscriptions = await listActorPushSubscriptions({
+    builderId: params.builderId,
+    actorType: params.actorType,
+    actorId: params.actorId,
+  });
+  return deliverToSubscriptions(subscriptions, params.payload);
+}
+
+export async function sendPushPayloadToAdmins(
+  builderId: number,
+  payload: ReportPushNotificationPayload
+) {
+  if (!ensureVapidConfigured()) {
+    return {
+      configured: false,
+      totalSubscriptions: 0,
+      sent: 0,
+      failed: 0,
+      removedStale: 0,
+    };
+  }
+  const subscriptions = await listAdminPushSubscriptions(builderId);
+  return deliverToSubscriptions(subscriptions, payload);
+}
+
 export async function sendNewReportPushToAdmin(params: {
   builderId: number;
   reportId: number;
@@ -136,6 +178,17 @@ export async function sendNewReportPushToAdmin(params: {
   } catch {
     // Non-blocking: push delivery failure must never fail report creation
   }
+}
+
+export async function sendTestPushToActor(params: {
+  builderId: number;
+  actorType: PushActorType;
+  actorId: number;
+}) {
+  return sendPushPayloadToActor({
+    ...params,
+    payload: buildTestPushPayload(),
+  });
 }
 
 export async function sendTestPushToAdmin(builderId: number) {

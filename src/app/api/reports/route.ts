@@ -13,6 +13,10 @@ import {
 import { isActiveAiConfigured } from '../../../lib/aiClient';
 import { storeReportAudio } from '../../../lib/reportAudio';
 import { sendNewReportPushToAdmin } from '../../../lib/webPush';
+import {
+  processReportForBuildAssistant,
+  runProjectDailyReview,
+} from '../../../lib/executiveAssistantEngine';
 import { ProjectModel } from '../../../models/Project';
 import {
   handleRouteError,
@@ -229,6 +233,39 @@ export async function POST(request: NextRequest) {
         reportTitle: validation.data.title,
         reportDateJalali: validation.data.reportDateJalali,
       });
+    }
+
+    const willRunAsyncSummary =
+      (Boolean(audioBuffer && detectedAudioMime) &&
+        transcriptionStatus === 'processing') ||
+      (!hasAudio &&
+        validation.data.notes.length >= 40 &&
+        aiStatus.configured);
+
+    if (!willRunAsyncSummary) {
+      try {
+        await processReportForBuildAssistant({
+          builderId: auth.dbUserId,
+          reportId,
+          source: 'created',
+        });
+      } catch (progErr) {
+        console.warn('[build-assistant] report progress analysis failed:', progErr);
+      }
+    }
+
+    // Immediate event-driven review by the Executive Manager Assistant (non-blocking)
+    if (validation.data.projectId) {
+      try {
+        await runProjectDailyReview({
+          builderId: auth.dbUserId,
+          projectId: validation.data.projectId,
+          trigger: 'report_event',
+          triggerReportId: reportId,
+        });
+      } catch (reviewErr) {
+        console.warn('[executive-assistant] report event review failed:', reviewErr);
+      }
     }
 
     return NextResponse.json(

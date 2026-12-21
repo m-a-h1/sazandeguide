@@ -29,6 +29,9 @@ export function normalizeAiPurposeToTask(purpose: AiPurpose): AiTaskKey {
   if (purpose === 'propertyDecisionChat') {
     return 'propertyDecisionChat';
   }
+  if (purpose === 'executiveAssistant') {
+    return 'executiveAssistant';
+  }
   return 'analyzeProject';
 }
 

@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  countAdminPushSubscriptions,
-  deleteAdminPushSubscriptionByEndpoint,
-  hasAdminPushSubscriptionEndpoint,
-  upsertAdminPushSubscription,
+  countActorPushSubscriptions,
+  deleteActorPushSubscriptionByEndpoint,
+  hasActorPushSubscriptionEndpoint,
+  upsertActorPushSubscription,
 } from '../../../../db/pushSubscriptionsRepo';
 import { isWebPushConfigured } from '../../../../lib/webPush';
 import { handleRouteError, requireAuth } from '../../../../lib/serverAuth';
@@ -16,15 +16,30 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
-  const { auth, response } = await requireAuth(request, { requireAdmin: true });
+  const { auth, response } = await requireAuth(request);
   if (response || !auth) return response!;
+  if (auth.actorType === 'superadmin') {
+    return NextResponse.json(
+      { configured: false, activeDevicesCount: 0, isEndpointSubscribed: false },
+      { headers: { 'Cache-Control': 'no-store, private' } }
+    );
+  }
 
   try {
     const endpoint = request.nextUrl.searchParams.get('endpoint')?.trim() ?? '';
     const [activeDevicesCount, isEndpointSubscribed] = await Promise.all([
-      countAdminPushSubscriptions(auth.dbUserId, auth.actorId),
+      countActorPushSubscriptions({
+        builderId: auth.dbUserId,
+        actorType: auth.actorType,
+        actorId: auth.actorId,
+      }),
       endpoint && isValidPushEndpoint(endpoint)
-        ? hasAdminPushSubscriptionEndpoint(auth.dbUserId, auth.actorId, endpoint)
+        ? hasActorPushSubscriptionEndpoint({
+            builderId: auth.dbUserId,
+            actorType: auth.actorType,
+            actorId: auth.actorId,
+            endpoint,
+          })
         : Promise.resolve(false),
     ]);
     return NextResponse.json(
@@ -41,12 +56,11 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const { auth, response } = await requireAuth(request, { requireAdmin: true });
+  const { auth, response } = await requireAuth(request);
   if (response || !auth) return response!;
-
-  if (auth.actorType !== 'builder_admin') {
+  if (auth.actorType === 'superadmin') {
     return NextResponse.json(
-      { error: 'فعال‌سازی اعلان گزارش‌ها فقط برای مدیر اصلی مجاز است.' },
+      { error: 'فعال‌سازی اعلان فقط برای کاربران مجموعه مجاز است.' },
       { status: 403 }
     );
   }
@@ -76,17 +90,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    await upsertAdminPushSubscription({
+    await upsertActorPushSubscription({
       builderId: auth.dbUserId,
+      actorType: auth.actorType,
       actorId: auth.actorId,
       subscription: check.data,
       userAgent: request.headers.get('user-agent') ?? '',
     });
 
-    const activeDevicesCount = await countAdminPushSubscriptions(
-      auth.dbUserId,
-      auth.actorId
-    );
+    const activeDevicesCount = await countActorPushSubscriptions({
+      builderId: auth.dbUserId,
+      actorType: auth.actorType,
+      actorId: auth.actorId,
+    });
 
     return NextResponse.json({
       ok: true,
@@ -99,8 +115,11 @@ export async function POST(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  const { auth, response } = await requireAuth(request, { requireAdmin: true });
+  const { auth, response } = await requireAuth(request);
   if (response || !auth) return response!;
+  if (auth.actorType === 'superadmin') {
+    return NextResponse.json({ ok: true, subscribed: false, activeDevicesCount: 0 });
+  }
 
   try {
     const body = await request.json().catch(() => ({}));
@@ -116,16 +135,18 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    await deleteAdminPushSubscriptionByEndpoint({
+    await deleteActorPushSubscriptionByEndpoint({
       builderId: auth.dbUserId,
+      actorType: auth.actorType,
       actorId: auth.actorId,
       endpoint,
     });
 
-    const activeDevicesCount = await countAdminPushSubscriptions(
-      auth.dbUserId,
-      auth.actorId
-    );
+    const activeDevicesCount = await countActorPushSubscriptions({
+      builderId: auth.dbUserId,
+      actorType: auth.actorType,
+      actorId: auth.actorId,
+    });
 
     return NextResponse.json({
       ok: true,

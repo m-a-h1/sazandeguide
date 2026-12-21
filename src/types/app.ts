@@ -215,6 +215,7 @@ export type AppSection =
   | 'media'
   | 'shared_folders'
   | 'projects'
+  | 'build_process'
   | 'project_sales'
   | 'properties'
   | 'decision_chat'
