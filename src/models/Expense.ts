@@ -31,6 +31,8 @@ export interface ExpenseDoc {
   images?: ExpenseImageSubdoc[];
   tagId?: number | null;
   tagName?: string;
+  processStepKey?: string | null;
+  processStepTitle?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -70,6 +72,8 @@ const ExpenseSchema = new Schema<ExpenseDoc>(
     images: { type: [ExpenseImageSchema], default: [] },
     tagId: { type: Number, default: null },
     tagName: { type: String, default: '' },
+    processStepKey: { type: String, default: null },
+    processStepTitle: { type: String, default: '' },
   },
   { timestamps: true, versionKey: false }
 );
@@ -78,6 +82,7 @@ ExpenseSchema.index({ projectId: 1, id: 1 });
 ExpenseSchema.index({ projectId: 1, categoryName: 1, subcategory: 1 });
 ExpenseSchema.index({ projectId: 1, entryMode: 1 });
 ExpenseSchema.index({ projectId: 1, tagId: 1 });
+ExpenseSchema.index({ projectId: 1, processStepKey: 1 });
 
 export const ExpenseModel: Model<ExpenseDoc> =
   (mongoose.models.Expense as Model<ExpenseDoc>) ||

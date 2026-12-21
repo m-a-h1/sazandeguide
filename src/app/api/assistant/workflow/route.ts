@@ -84,7 +84,7 @@ function clearDownstreamPlannedDates(
 
 export async function GET(request: NextRequest) {
   const { auth, response } = await requireAuth(request, {
-    anyOfSections: ['build_process'],
+    anyOfSections: ['build_process', 'detailed', 'expenses'],
   });
   if (response || !auth) return response!;
 
@@ -98,6 +98,35 @@ export async function GET(request: NextRequest) {
         { status: 400 }
       );
     }
+
+    const canAccessFullProcess =
+      auth.actorType === 'builder_admin' ||
+      auth.actorType === 'superadmin' ||
+      auth.allowedSections.includes('build_process');
+
+    if (!canAccessFullProcess) {
+      const workflow = await getProjectWorkflow(auth.dbUserId, projectId);
+      const minimalActivities = workflow
+        ? workflow.activities.map((a) => ({
+            key: a.key,
+            title: a.title,
+            phaseLabel: a.phaseLabel ?? '',
+            status: a.status,
+            reverted: Boolean(a.reverted),
+          }))
+        : [];
+      return NextResponse.json(
+        {
+          workflow: workflow
+            ? { id: workflow.id, projectId: workflow.projectId, activities: minimalActivities }
+            : null,
+          baseTemplates: [],
+          learnedTemplates: [],
+        },
+        { headers: { 'Cache-Control': 'no-store, private' } }
+      );
+    }
+
     const [workflow, templates] = await Promise.all([
       getProjectWorkflow(auth.dbUserId, projectId),
       listTemplatesForBuilder(auth.dbUserId),

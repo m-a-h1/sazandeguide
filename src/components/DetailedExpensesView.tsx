@@ -8,6 +8,7 @@ import {
   Download,
   Edit3,
   Filter,
+  GitBranch,
   Image as ImageIcon,
   ImageOff,
   LayoutDashboard,
@@ -169,7 +170,17 @@ export function DetailedExpensesView({
         const matchCat = item.categoryName.toLowerCase().includes(q);
         const matchSub = item.subcategory.toLowerCase().includes(q);
         const matchTag = (item.tagName ?? '').toLowerCase().includes(q);
-        if (!matchTitle && !matchDesc && !matchCat && !matchSub && !matchTag) {
+        const matchStep =
+          (item.processStepTitle ?? '').toLowerCase().includes(q) ||
+          (item.processStepKey ?? '').toLowerCase().includes(q);
+        if (
+          !matchTitle &&
+          !matchDesc &&
+          !matchCat &&
+          !matchSub &&
+          !matchTag &&
+          !matchStep
+        ) {
           return false;
         }
       }
@@ -381,6 +392,15 @@ export function DetailedExpensesView({
                 <span aria-hidden="true">·</span>
                 <span className="font-semibold text-sky-900">
                   برچسب: {item.tagName}
+                </span>
+              </>
+            )}
+            {(item.processStepTitle || item.processStepKey) && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1 font-semibold text-emerald-800">
+                  <GitBranch className="h-3 w-3" />
+                  مرحله: {item.processStepTitle || item.processStepKey}
                 </span>
               </>
             )}

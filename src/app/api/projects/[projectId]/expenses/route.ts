@@ -55,6 +55,8 @@ export async function POST(
       subcategory: string;
       categoryPath?: string[];
       tagId?: number | null;
+      processStepKey?: string | null;
+      processStepTitle?: string;
       dateJalali: string;
       title: string;
       baseAmount: number;
@@ -108,6 +110,15 @@ export async function POST(
           ? raw.tagId
           : null;
 
+      const parsedStepKey =
+        typeof raw?.processStepKey === 'string' && raw.processStepKey.trim()
+          ? raw.processStepKey.trim().slice(0, 80)
+          : null;
+      const parsedStepTitle =
+        parsedStepKey && typeof raw?.processStepTitle === 'string'
+          ? raw.processStepTitle.trim().slice(0, 180)
+          : '';
+
       const isDetailed =
         raw?.entryMode === 'detailed' ||
         raw?.source === 'جزئیات' ||
@@ -140,6 +151,8 @@ export async function POST(
           subcategory,
           categoryPath,
           tagId: parsedTagId,
+          processStepKey: parsedStepKey,
+          processStepTitle: parsedStepTitle,
           dateJalali: dateCheck.normalized!,
           title,
           baseAmount: detailedCheck.data.computedBaseAmount,
@@ -172,6 +185,8 @@ export async function POST(
           subcategory,
           categoryPath,
           tagId: parsedTagId,
+          processStepKey: parsedStepKey,
+          processStepTitle: parsedStepTitle,
           dateJalali: dateCheck.normalized!,
           title,
           baseAmount,

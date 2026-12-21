@@ -8,6 +8,7 @@ import { ExpenseModel, type ExpenseDoc } from "../models/Expense";
 import { ExpenseTagModel, type ExpenseTagDoc } from "../models/ExpenseTag";
 import { PricingVersionModel, type PricingVersionDoc } from "../models/PricingVersion";
 import { ProjectModel, type ProjectDoc } from "../models/Project";
+import { ProjectWorkflowModel } from "../models/ProjectWorkflow";
 import { TreasuryCheckModel } from "../models/TreasuryCheck";
 import { TreasuryInvoiceModel } from "../models/TreasuryInvoice";
 import { getCounterpartiesDataForUser } from "./counterpartiesRepo";
@@ -166,6 +167,11 @@ function serializeExpense(doc: ExpenseDoc) {
     categoryPath,
     tagId: typeof doc.tagId === "number" ? doc.tagId : null,
     tagName: doc.tagName ?? "",
+    processStepKey:
+      typeof doc.processStepKey === "string" && doc.processStepKey.trim()
+        ? doc.processStepKey.trim()
+        : null,
+    processStepTitle: doc.processStepTitle ?? "",
     dateJalali: doc.dateJalali,
     title: normalizeLegacySeedTitle(doc.title),
     baseAmount: doc.baseAmount,
@@ -770,6 +776,8 @@ export async function createExpensesForProject(
     subcategory: string;
     categoryPath?: string[];
     tagId?: number | null;
+    processStepKey?: string | null;
+    processStepTitle?: string;
     dateJalali: string;
     title: string;
     baseAmount: number;
@@ -796,12 +804,23 @@ export async function createExpensesForProject(
       await ExpenseModel.deleteMany({ projectId });
     }
 
-    const [existingCats, existingTags] = await Promise.all([
+    const hasStepLink = items.some((it) => Boolean(it.processStepKey));
+    const [existingCats, existingTags, workflowDoc] = await Promise.all([
       CategoryModel.find({ projectId }).lean(),
       ExpenseTagModel.find({ projectId }).lean(),
+      hasStepLink
+        ? ProjectWorkflowModel.findOne({ projectId, builderId: userId })
+            .select({ activities: 1 })
+            .lean()
+        : Promise.resolve(null),
     ]);
     const catByName = new Map<string, CategoryDoc>(existingCats.map((c) => [c.name, c]));
     const tagById = new Map<number, ExpenseTagDoc>(existingTags.map((t) => [t.id, t]));
+    const stepTitleByKey = new Map<string, string>(
+      Array.isArray(workflowDoc?.activities)
+        ? workflowDoc.activities.map((a) => [String(a.key), String(a.title ?? "")])
+        : []
+    );
     let maxOrder = existingCats.reduce((m, c) => Math.max(m, c.sortOrder), 0);
 
     const normalizedPaths: string[][] = [];
@@ -870,6 +889,15 @@ export async function createExpensesForProject(
           categoryPath: path,
           tagId: resolvedTag ? resolvedTag.id : null,
           tagName: resolvedTag ? resolvedTag.name : "",
+          processStepKey:
+            typeof item.processStepKey === "string" && item.processStepKey.trim()
+              ? item.processStepKey.trim()
+              : null,
+          processStepTitle:
+            typeof item.processStepKey === "string" && item.processStepKey.trim()
+              ? stepTitleByKey.get(item.processStepKey.trim()) ||
+                (typeof item.processStepTitle === "string" ? item.processStepTitle.trim() : "")
+              : "",
           dateJalali: item.dateJalali,
           title: item.title,
           baseAmount: item.baseAmount,
@@ -908,6 +936,8 @@ export async function updateExpenseForProject(
     subcategory: string;
     categoryPath: string[];
     tagId: number | null;
+    processStepKey: string | null;
+    processStepTitle: string;
     dateJalali: string;
     title: string;
     baseAmount: number;
@@ -998,6 +1028,29 @@ export async function updateExpenseForProject(
           cleanUpdates.tagId = null;
           cleanUpdates.tagName = "";
         }
+      }
+    }
+
+    if (data.processStepKey !== undefined) {
+      if (!data.processStepKey || !data.processStepKey.trim()) {
+        cleanUpdates.processStepKey = null;
+        cleanUpdates.processStepTitle = "";
+      } else {
+        const cleanedKey = data.processStepKey.trim();
+        cleanUpdates.processStepKey = cleanedKey;
+        const workflowDoc = await ProjectWorkflowModel.findOne({
+          projectId,
+          builderId: userId,
+        })
+          .select({ activities: 1 })
+          .lean();
+        const matchedStep = Array.isArray(workflowDoc?.activities)
+          ? workflowDoc.activities.find((a) => String(a.key) === cleanedKey)
+          : undefined;
+        cleanUpdates.processStepTitle =
+          matchedStep?.title ||
+          (typeof data.processStepTitle === "string" ? data.processStepTitle.trim() : "") ||
+          (existing.processStepKey === cleanedKey ? existing.processStepTitle ?? "" : "");
       }
     }
 

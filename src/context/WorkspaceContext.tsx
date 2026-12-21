@@ -191,6 +191,8 @@ interface WorkspaceContextValue {
       subcategory: string;
       categoryPath?: string[];
       tagId?: number | null;
+      processStepKey?: string | null;
+      processStepTitle?: string;
       dateJalali: string;
       title: string;
       baseAmount: number;

@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  GitBranch,
   ImageOff,
   Loader2,
   Plus,
@@ -51,6 +52,8 @@ interface DetailedExpenseSavePayload {
   subcategory: string;
   categoryPath: string[];
   tagId: number | null;
+  processStepKey: string | null;
+  processStepTitle: string;
   dateJalali: string;
   title: string;
   entryMode: 'detailed';
@@ -63,6 +66,23 @@ interface DetailedExpenseSavePayload {
   description: string;
   images: ExpenseImageAttachment[];
 }
+
+interface WorkflowStepOption {
+  key: string;
+  title: string;
+  phaseLabel: string;
+  status: string;
+  reverted?: boolean;
+}
+
+const STEP_STATUS_SHORT: Record<string, string> = {
+  pending: 'در انتظار',
+  awaiting_approval: 'نیازمند تأیید',
+  in_progress: 'در حال اجرا',
+  blocked: 'مسدود',
+  completed: 'تکمیل‌شده',
+  skipped: 'غیرمشمول',
+};
 
 interface DetailedExpenseModalProps {
   open: boolean;
@@ -92,6 +112,10 @@ export function DetailedExpenseModal({
   const [title, setTitle] = useState('');
   const [categoryPath, setCategoryPath] = useState<string[]>([]);
   const [tagId, setTagId] = useState<number | null>(null);
+  const [processStepKey, setProcessStepKey] = useState<string>('');
+  const [initialStepTitle, setInitialStepTitle] = useState<string>('');
+  const [workflowSteps, setWorkflowSteps] = useState<WorkflowStepOption[]>([]);
+  const [stepsLoading, setStepsLoading] = useState(false);
   const [quickTagOpen, setQuickTagOpen] = useState(false);
   const [quickTagName, setQuickTagName] = useState('');
   const [quickTagSaving, setQuickTagSaving] = useState(false);
@@ -151,6 +175,8 @@ export function DetailedExpenseModal({
       setTitle(initialExpense.title);
       setCategoryPath(getExpenseCategoryPath(initialExpense));
       setTagId(typeof initialExpense.tagId === 'number' ? initialExpense.tagId : null);
+      setProcessStepKey(initialExpense.processStepKey ?? '');
+      setInitialStepTitle(initialExpense.processStepTitle ?? '');
       setDateJalali(initialExpense.dateJalali);
       setUnitType(initUnitType);
       setWeightUnit(initialExpense.weightUnit ?? 'ton');
@@ -175,6 +201,8 @@ export function DetailedExpenseModal({
       setTitle('');
       setCategoryPath(categories[0]?.name ? [categories[0].name] : []);
       setTagId(typeof initialTagId === 'number' ? initialTagId : null);
+      setProcessStepKey('');
+      setInitialStepTitle('');
       setDateJalali(getTodayJalali());
       setUnitType('weight');
       setWeightUnit('ton');
@@ -203,6 +231,34 @@ export function DetailedExpenseModal({
       })
       .catch(() => {
         if (!cancelled) setS3Configured(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, projectId, getAuthHeaders]);
+
+  useEffect(() => {
+    if (!open || !projectId) return;
+    let cancelled = false;
+    setStepsLoading(true);
+    fetch(`/api/assistant/workflow?projectId=${projectId}`, {
+      credentials: 'include',
+      cache: 'no-store',
+      headers: getAuthHeaders(),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        const rawList = Array.isArray(data?.workflow?.activities)
+          ? (data.workflow.activities as WorkflowStepOption[])
+          : [];
+        setWorkflowSteps(rawList.filter((s) => !s.reverted));
+      })
+      .catch(() => {
+        if (!cancelled) setWorkflowSteps([]);
+      })
+      .finally(() => {
+        if (!cancelled) setStepsLoading(false);
       });
     return () => {
       cancelled = true;
@@ -606,11 +662,19 @@ export function DetailedExpenseModal({
 
     setSaving(true);
     const finalPath = cleanedCategoryPath.length > 0 ? cleanedCategoryPath : [categoryName.trim()];
+    const selectedStepObj = workflowSteps.find((s) => s.key === processStepKey);
+    const resolvedStepKey = processStepKey.trim() || null;
+    const resolvedStepTitle = resolvedStepKey
+      ? selectedStepObj?.title ||
+        (initialExpense?.processStepKey === resolvedStepKey ? initialStepTitle : '')
+      : '';
     const ok = await onSave({
       categoryName: finalPath[0],
       subcategory: formatSubcategoryPathString(finalPath.slice(1)),
       categoryPath: finalPath,
       tagId,
+      processStepKey: resolvedStepKey,
+      processStepTitle: resolvedStepTitle,
       dateJalali: dateCheck.normalized!,
       title: title.trim(),
       entryMode: 'detailed',
@@ -822,6 +886,69 @@ export function DetailedExpenseModal({
 
             <p className="text-[11px] text-slate-500">
               همهٔ خریدها و خدماتی که برچسب یکسان دارند در جدول جزئیات زیر یک ردیف بازشو کنار هم قرار می‌گیرند.
+            </p>
+          </div>
+
+          {/* Row 2.6: Project Progress Step Link */}
+          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="det-process-step"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800"
+              >
+                <GitBranch className="h-3.5 w-3.5 text-sky-700" />
+                مرحلهٔ پیشرفت پروژه (اختیاری)
+              </label>
+              {stepsLoading && (
+                <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  در حال دریافت مراحل...
+                </span>
+              )}
+            </div>
+
+            <select
+              id="det-process-step"
+              value={processStepKey}
+              onChange={(e) => setProcessStepKey(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-900 focus:border-sky-700 focus:outline-none"
+            >
+              <option value="">بدون اتصال به مرحله پیشرفت</option>
+              {processStepKey &&
+                !workflowSteps.some((s) => s.key === processStepKey) && (
+                  <option value={processStepKey}>
+                    {initialStepTitle
+                      ? `مرحله قبلی / حذف‌شده: ${initialStepTitle}`
+                      : `مرحله قبلی / حذف‌شده (${processStepKey})`}
+                  </option>
+                )}
+              {(() => {
+                const grouped = new Map<string, WorkflowStepOption[]>();
+                for (const s of workflowSteps) {
+                  const phase = s.phaseLabel?.trim() || 'سایر مراحل';
+                  const arr = grouped.get(phase) ?? [];
+                  arr.push(s);
+                  grouped.set(phase, arr);
+                }
+                return Array.from(grouped.entries()).map(([phase, list]) => (
+                  <optgroup key={phase} label={phase}>
+                    {list.map((s) => (
+                      <option key={s.key} value={s.key}>
+                        {s.title}
+                        {STEP_STATUS_SHORT[s.status]
+                          ? ` — ${STEP_STATUS_SHORT[s.status]}`
+                          : ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                ));
+              })()}
+            </select>
+
+            <p className="text-[11px] text-slate-500">
+              {workflowSteps.length > 0
+                ? 'با اتصال این هزینه به یکی از مراحل نقشه پیشرفت، جمع هزینهٔ هر مرحله و گزارش کل در تب «قیمت‌ها و هزینه‌ها» صفحه فرایند ساخت به‌روزرسانی می‌شود.'
+                : 'برای این پروژه هنوز نقشه مراحل پیشرفت ثبت نشده است؛ پس از ساخت نقشه در بخش «فرایند ساخت»، مراحل اینجا نمایش داده می‌شوند.'}
             </p>
           </div>
 

@@ -85,6 +85,8 @@ export interface ExpenseItem {
   images?: ExpenseImageAttachment[];
   tagId?: number | null;
   tagName?: string;
+  processStepKey?: string | null;
+  processStepTitle?: string;
 }
 
 export interface VersionItemSnapshot {

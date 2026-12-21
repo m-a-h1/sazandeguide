@@ -9,6 +9,7 @@ import {
   Calendar,
   Check,
   Clock,
+  Coins,
   GitBranch,
   Maximize2,
   Plus,
@@ -35,8 +36,11 @@ import {
   type ReminderShiftPreview,
 } from '../utils/processTreeLayout';
 import { computeProjectTimingReport } from '../utils/processTimingAnalytics';
+import { computeProjectPricesReport } from '../utils/processPricesAnalytics';
+import { formatCurrencyValue } from '../utils/pricing';
 import { getTodayJalali, toPersianDigits } from '../utils/jalali';
 import { ProcessTimingAnalyticsTab } from './ProcessTimingAnalyticsTab';
+import { ProcessPricesAnalyticsTab } from './ProcessPricesAnalyticsTab';
 
 interface WorkflowTemplateSummary {
   id: number;
@@ -130,7 +134,7 @@ export function emitAssistantSync(projectId: number | null) {
 }
 
 export function BuildProcessAssistantView() {
-  const { activeProject, activeProjectId } = useWorkspace();
+  const { activeProject, activeProjectId, projectExpenses } = useWorkspace();
 
   const [workflow, setWorkflow] = useState<ProjectWorkflowPayload | null>(null);
   const [baseTemplates, setBaseTemplates] = useState<WorkflowTemplateSummary[]>([]);
@@ -143,8 +147,11 @@ export function BuildProcessAssistantView() {
     null
   );
 
-  // Active view tab divider (Root Tree Map vs Timing Analytics)
-  const [activeTab, setActiveTab] = useState<'map' | 'timing'>('map');
+  // Active view tab divider (Root Tree Map vs Timing Analytics vs Prices & Expenses)
+  const [activeTab, setActiveTab] = useState<'map' | 'timing' | 'prices'>('map');
+  const [focusedPriceStepKey, setFocusedPriceStepKey] = useState<string | null>(
+    null
+  );
 
   // Selected node & side inspector form
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -442,6 +449,24 @@ export function BuildProcessAssistantView() {
     [activeActivities, workflow?.workWeekdays, workflow?.holidayDatesJalali]
   );
 
+  // Complete project & per-step expense/prices analytics
+  const pricesReport = useMemo(
+    () =>
+      computeProjectPricesReport({
+        activities: activeActivities,
+        expenses: projectExpenses,
+      }),
+    [activeActivities, projectExpenses]
+  );
+
+  const selectedStepPriceRow = useMemo(
+    () =>
+      selectedKey
+        ? pricesReport.rows.find((r) => r.key === selectedKey) ?? null
+        : null,
+    [pricesReport.rows, selectedKey]
+  );
+
   const handleJumpToStepFromTiming = useCallback(
     (activityKey: string) => {
       setActiveTab('map');
@@ -457,6 +482,11 @@ export function BuildProcessAssistantView() {
     },
     []
   );
+
+  const handleOpenStepExpenses = useCallback((activityKey: string) => {
+    setFocusedPriceStepKey(activityKey);
+    setActiveTab('prices');
+  }, []);
 
   const executePatch = useCallback(
     async (
@@ -850,19 +880,19 @@ export function BuildProcessAssistantView() {
           </div>
         )}
 
-        {/* Tab Divider: Tree Map vs Timing Analysis */}
+        {/* Tab Divider: Tree Map vs Timing Analysis vs Prices & Expenses */}
         {workflow && (
           <div
             role="tablist"
             aria-label="بخش‌های نقشه فرایند ساخت"
-            className="mt-3 flex items-center gap-1 border-t border-slate-200 pt-2.5"
+            className="mt-3 flex flex-wrap items-center gap-1 border-t border-slate-200 pt-2.5"
           >
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === 'map'}
               onClick={() => setActiveTab('map')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
                 activeTab === 'map'
                   ? 'bg-slate-900 text-white shadow-xs'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -876,7 +906,7 @@ export function BuildProcessAssistantView() {
               role="tab"
               aria-selected={activeTab === 'timing'}
               onClick={() => setActiveTab('timing')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
                 activeTab === 'timing'
                   ? 'bg-slate-900 text-white shadow-xs'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -893,6 +923,31 @@ export function BuildProcessAssistantView() {
                   }`}
                 >
                   {toPersianDigits(timingReport.behindCount)} عقب‌تر
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'prices'}
+              onClick={() => setActiveTab('prices')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                activeTab === 'prices'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <Coins className="h-3.5 w-3.5" />
+              قیمت‌ها و هزینه‌ها
+              {pricesReport.stepsWithExpenseCount > 0 && (
+                <span
+                  className={`inline-flex min-w-5 items-center justify-center rounded px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                    activeTab === 'prices'
+                      ? 'bg-emerald-500 text-white'
+                      : 'bg-emerald-100 text-emerald-800'
+                  }`}
+                >
+                  {toPersianDigits(pricesReport.stepsWithExpenseCount)} مرحله
                 </span>
               )}
             </button>
@@ -1050,6 +1105,14 @@ export function BuildProcessAssistantView() {
       ) : activeTab === 'timing' ? (
         <ProcessTimingAnalyticsTab
           report={timingReport}
+          onJumpToStep={handleJumpToStepFromTiming}
+        />
+      ) : activeTab === 'prices' ? (
+        <ProcessPricesAnalyticsTab
+          report={pricesReport}
+          currency={activeProject.currency}
+          focusedStepKey={focusedPriceStepKey}
+          onClearFocus={() => setFocusedPriceStepKey(null)}
           onJumpToStep={handleJumpToStepFromTiming}
         />
       ) : (
@@ -1607,6 +1670,30 @@ export function BuildProcessAssistantView() {
                       />
                     </div>
                   </div>
+
+                  {selectedStepPriceRow && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px]">
+                      <div className="min-w-0">
+                        <div className="font-bold text-emerald-950 tabular-nums">
+                          هزینه واقعی ثبت‌شده:{' '}
+                          {formatCurrencyValue(
+                            selectedStepPriceRow.actualExpenseTotal,
+                            activeProject.currency
+                          )}
+                        </div>
+                        <div className="text-[10px] text-emerald-800 tabular-nums">
+                          {toPersianDigits(selectedStepPriceRow.expenseCount)} ردیف متصل به این مرحله
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenStepExpenses(selectedStepPriceRow.key)}
+                        className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[10px] font-bold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap shrink-0"
+                      >
+                        مشاهده هزینه‌ها
+                      </button>
+                    </div>
+                  )}
 
                   {/* Dates */}
                   <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5">

@@ -66,6 +66,18 @@ export async function PATCH(
           ? body.tagId
           : null;
     }
+    if (body.processStepKey !== undefined) {
+      const cleanedKey =
+        typeof body.processStepKey === 'string' && body.processStepKey.trim()
+          ? body.processStepKey.trim().slice(0, 80)
+          : null;
+      updates.processStepKey = cleanedKey;
+      if (!cleanedKey) {
+        updates.processStepTitle = '';
+      } else if (typeof body.processStepTitle === 'string') {
+        updates.processStepTitle = body.processStepTitle.trim().slice(0, 180);
+      }
+    }
     if (typeof body.title === 'string') {
       updates.title = body.title.trim();
     }
