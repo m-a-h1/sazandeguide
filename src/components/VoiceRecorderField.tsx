@@ -9,6 +9,7 @@ import {
   sanitizeAudioMimeType,
 } from '../utils/dailyReport';
 import { toPersianDigits } from '../utils/jalali';
+import { ReportAudioPlayer } from './ReportAudioPlayer';
 
 export interface RecordedAudioPayload {
   blob: Blob;
@@ -292,14 +293,11 @@ export function VoiceRecorderField({
             )}
           </div>
 
-          <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
-            <audio
-              controls
-              preload="metadata"
-              src={previewUrl}
-              className="h-10 w-full"
-            />
-          </div>
+          <ReportAudioPlayer
+            src={previewUrl}
+            fallbackDurationSec={value.durationSec}
+            className="bg-white"
+          />
 
           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
             <button

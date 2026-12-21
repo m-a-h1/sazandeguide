@@ -23,6 +23,7 @@ import {
   sanitizeAudioMimeType,
 } from '../utils/dailyReport';
 import { formatJalaliDisplay, toPersianDigits } from '../utils/jalali';
+import { ReportAudioPlayer } from './ReportAudioPlayer';
 
 interface ReportCardProps {
   report: DailyReport;
@@ -335,17 +336,17 @@ export function ReportCard({
         <div className="mt-3 border-t border-slate-100 pt-3">
           {audioBlobUrl ? (
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <audio
-                controls
-                autoPlay
+              <ReportAudioPlayer
                 src={audioBlobUrl}
-                className="h-9 w-full flex-1"
+                fallbackDurationSec={report.audioDurationSec}
+                autoPlay
+                className="w-full sm:flex-1"
               />
               <button
                 type="button"
                 onClick={handleDownloadAudio}
                 disabled={audioDownloading}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
               >
                 <Download className="h-3.5 w-3.5 text-slate-600" />
                 {audioDownloading ? 'در حال آماده سازی...' : 'دانلود صدا'}
