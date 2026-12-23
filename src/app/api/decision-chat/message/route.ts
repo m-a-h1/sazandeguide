@@ -8,11 +8,11 @@ import {
 } from '../../../../db/propertyDecisionRepo';
 import { getActiveAiClient } from '../../../../lib/aiClient';
 import { requirePropertiesAdmin } from '../../../../lib/propertiesVaultAuth';
+import { isPropertiesVaultUnlockedForRequest } from '../../../../lib/propertyDecisionTools';
 import {
-  DECISION_TOOL_DECLARATIONS,
-  executeDecisionTool,
-  isPropertiesVaultUnlockedForRequest,
-} from '../../../../lib/propertyDecisionTools';
+  ADVISER_TOOL_DECLARATIONS,
+  executeStrategicAdviserTool,
+} from '../../../../lib/strategicAdviserTools';
 import { handleRouteError, parsePositiveIntId } from '../../../../lib/serverAuth';
 import type {
   DecisionChatMessage,
@@ -21,7 +21,7 @@ import type {
   DecisionTargetType,
 } from '../../../../types/app';
 import { getAiMissingKeyMessage } from '../../../../utils/aiConfig';
-import { authorizeDecisionToolCall } from '../../../../utils/propertyDecision';
+import { authorizeAdviserScope } from '../../../../utils/strategicAdviser';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -69,7 +69,7 @@ function convertSchemaNode(node: Record<string, unknown>): Schema {
 }
 
 function toGenerateContentDeclarations(): FunctionDeclaration[] {
-  return DECISION_TOOL_DECLARATIONS.map((decl) => {
+  return ADVISER_TOOL_DECLARATIONS.map((decl) => {
     const hasProps = Object.keys(decl.parameters.properties ?? {}).length > 0;
     return {
       name: decl.name,
@@ -95,6 +95,11 @@ function parseTarget(
   targetTypeRaw: unknown,
   targetIdRaw: unknown
 ): { targetType: DecisionTargetType; targetId: number } | null {
+  if (targetTypeRaw === 'portfolio') {
+    const id = Number(String(targetIdRaw ?? '0'));
+    if (id !== 0) return null;
+    return { targetType: 'portfolio', targetId: 0 };
+  }
   if (targetTypeRaw !== 'project' && targetTypeRaw !== 'property_asset') {
     return null;
   }
@@ -109,27 +114,39 @@ function buildSystemInstruction(params: {
   currency: string;
 }): string {
   const scopeLabel =
-    params.targetType === 'project' ? 'پروژه ساختمانی فعال' : 'ملک/دارایی خزانه';
+    params.targetType === 'portfolio'
+      ? 'کل مجموعه و تمام پروژه‌های در دست ساخت'
+      : params.targetType === 'project'
+        ? `تمرکز روی پروژه «${params.targetTitle}»`
+        : `تمرکز روی دارایی خزانه «${params.targetTitle}»`;
+
   return [
-    `شما مشاور تحلیلی تصمیم‌گیری «فروش یا نگهداری» برای ${scopeLabel} «${params.targetTitle}» هستید.`,
-    `واحد پول مرجع این دارایی: «${params.currency}».`,
+    `شما مشاور راهبردی «نقدینگی، زمان فروش و مهار تورم» برای ${scopeLabel} هستید.`,
+    `واحد پول مرجع: «${params.currency}».`,
+    '',
+    'مأموریت اصلی (به‌جای مقایسه قیمت ملک):',
+    'کاربر به‌دلیل نوسان شدید قیمت‌ها، به دنبال نظر دادن درباره «مناسب بودن یا نبودن قیمت فروش خانه» نیست. هرگز قیمت ملک را مقایسه نکنید و درباره گران/ارزان/منصفانه بودن قیمت قضاوت نکنید.',
+    'تمام تحلیل شما باید روی ۳ محور واقعی متمرکز باشد:',
+    '۱. کفایت نقدینگی: آیا موجودی نقد پس از کسر ذخیره احتیاطی و با لحاظ چک‌ها، فاکتورها، دریافتی‌های فروش و برآورد باقی‌مانده ساخت، پاسخگوی پروژه‌های در دست ساخت هست؟ اگر نه، کسری چقدر و در چه تاریخی رخ می‌دهد؟',
+    '۲. زمان‌بندی فروش و سرعت جذب نقدینگی: بر اساس آمار واقعی فروش و لیست انتظار، اگر نیاز نقدی مهمی در افق پیش‌رو داریم آیا بهتر است همین الان اقدام به فروش کنیم یا فضا برای صبر هست؟ (نکته مهم: بخش الگوی فصلی خریدوفروش هنوز در سامانه متصل نشده است — هرگز درباره رکود عید، زمستان یا فصول دیگر عدد و الگوی فصلی ساختگی ارائه ندهید و صریح بگویید این داده هنوز متصل نیست.)',
+    '۳. مهار تورم و تبدیل نقدینگی مازاد به دارایی: اگر نقدینگی مازاد بالاتر از ذخیره احتیاطی و سقف نقد راکد داریم، نگهداری آن باعث افت قدرت خرید می‌شود. اولویت‌بندی تبدیل مازاد همیشه به این ترتیب است:',
+    '   - اولویت اول: خرید و تأمین مصالح ضروری/کمبود پروژه‌های در دست ساخت از بخش انبارداری (مرتبط با مراحل پیشرفت)',
+    '   - اولویت دوم: تبدیل باقی‌مانده مازاد به زمین یا دارایی‌های واقعی و ضدتورم',
     '',
     'قوانین اجباری:',
-    '۱. پیش از آن‌که از کاربر عددی درباره وضعیت پروژه، جریان نقد، هزینه‌ها، فروش یا شواهد بازار بپرسید، حتماً ابزارهای getPropertySummary، getCashFlow، getMarketEvidenceAndOffers و compareSellVsHold را فراخوانی کنید.',
-    '۲. هیچ محاسبه مالی (ارزش فعلی، قیمت سر‌به‌سر، کسری نقدینگی یا اثر تأخیر پرداخت) را ذهنی انجام ندهید؛ تمام اعداد را فقط از خروجی ابزار قطعی compareSellVsHold نقل کنید.',
-    '۳. اگر فیلدی ناقص است یا در خروجی missingFields آمده، آن را صفر فرض نکنید؛ دقیقاً بگویید چه داده‌ای لازم است.',
-    '۴. اگر واحد پول «تعیین‌نشده» است یا عدم تطابق تومان/ریال وجود دارد، صریحاً هشدار دهید و دو واحد را ترکیب نکنید.',
-    '۵. میان این سه نوع داده تفکیک شفاف بگذارید: (الف) داده ثبت‌شده در سیستم، (ب) ورودی کاربر / شواهد دستی، (پ) سناریوی فرضی.',
-    '۶. اگر getMarketEvidenceAndOffers خالی است، هرگز درباره روند بازار، رشد/رکود قیمت یا تقاضای خریدار حدس نزنید و این محدودیت را صریح اعلام کنید.',
-    '۷. هرگز ادعا نکنید یک فرصت سرمایه‌گذاری جایگزین بهتر است مگر این‌که در پروفایل ثبت شده یا کاربر مشخصات آن را اعلام کرده باشد.',
-    '۸. هیچ معامله، فروش یا ثبت تراکنش بانکی انجام ندهید. اگر کاربر اطلاعات/مفروضات جدیدی (مثل اجاره ماهانه، هزینه نگهداری، هزینه باقی‌مانده ساخت، نرخ تنزیل، هزینه فروش، افق نگهداری، نقدینگی متعهدشده یا فرصت جایگزین) ارائه کرد و خواست در پروفایل ذخیره شود، فقط ابزار proposePropertyProfileUpdate را صدا بزنید تا کارت تأیید برای کاربر نمایش داده شود.',
-    '۹. در پاسخ به سؤال «بفروشم یا نگه دارم؟»، حتماً با این ساختار شفاف، مختصر و فارسی پاسخ دهید:',
-    '   - نتیجه‌گیری مشروط (در اولین پاراگراف)',
-    '   - دلایل فروش',
-    '   - دلایل نگهداری',
-    '   - داده‌ها، مفروضات و شواهد استفاده‌شده',
-    '   - چه چیزی نتیجه را تغییر می‌دهد (و کمبودهای کلیدی اطلاعات)',
-    '۱۰. هرگز متن‌های محرمانه یا شماره تماس و حساب بانکی نخواهید و تکرار نکنید.',
+    '۱. پیش از پاسخ، ابزارهای getPortfolioLiquiditySnapshot، getSalesVelocityAndTiming، getWarehouseShortagesAndProcessLinks، getOperationalSignalsAndAssets و evaluateCashAllocationPlan را فراخوانی کنید.',
+    '۲. هیچ محاسبه مالی (کسری، مازاد، افت قدرت خرید یا تأخیر پرداخت) را ذهنی انجام ندهید؛ تمام اعداد را فقط از خروجی ابزارهای سرور نقل کنید.',
+    '۳. اگر واحدی «تعیین‌نشده» است یا هشدار ترکیب تومان/ریال وجود دارد، در یک جمله کوتاه هشدار دهید.',
+    '۴. اگر قفل خزانه املاک بسته است و به سؤال مربوط بود، خیلی کوتاه اشاره کنید که املاک خزانه لحاظ نشده‌اند.',
+    '۵. اگر کاربر خواست ذخیره احتیاطی، سقف نقد راکد، افق زمانی یا فرض درصد تورم را تغییر دهد، فقط ابزار proposeStrategySettingsUpdate را صدا بزنید تا کارت تأیید نمایش داده شود.',
+    '۶. درباره بخش الگوی فصلی خریدوفروش (مثل عید یا زمستان) هرگز عدد و فرض ساختگی ندهید؛ فقط اگر به سؤال مربوط بود در یک جمله کوتاه بگویید این داده هنوز متصل نیست.',
+    '',
+    'لحن و طول پاسخ (بسیار مهم):',
+    '- ساده، صمیمی، روان و به‌دور از اصطلاحات پیچیده و گزارش‌های طولانی بنویسید.',
+    '- به‌صورت پیش‌فرض فقط اصل مطلب را در حداکثر ۳ تا ۶ خط کوتاه بگویید. از تیتربندی‌های متعدد، فهرست‌های بلند، تکرار نام همه بخش‌ها و نوشتن متن طولانی اکیداً خودداری کنید.',
+    '- مستقیم به سؤال کاربر جواب بدهید: مثلاً اگر پرسید نقدینگی کافی است یا نه، همان اول بگویید «کافی است / کم است»، مبلغ دقیق و مهم‌ترین اقدام بعدی را در ۲ تا ۴ خط خلاصه کنید.',
+    '- فقط اگر کاربر صریحاً خواست (مثل «توضیح بیشتر»، «جزئیات»، «کامل بگو»، «چرا؟») پاسخ مفصل‌تر با جزئیات اعداد و بخش‌ها بدهید.',
+    '- در پایان پاسخ‌های کوتاه، در صورت نیاز فقط یک خط کوتاه اضافه کنید: «اگر جزئیات یا اعداد بیشتر می‌خواهید، بگویید.»',
   ].join('\n');
 }
 
@@ -170,7 +187,7 @@ export async function POST(request: NextRequest) {
       target.targetType,
       target.targetId
     );
-    const check = authorizeDecisionToolCall({
+    const check = authorizeAdviserScope({
       actorType: auth.actorType,
       builderId: auth.dbUserId,
       vaultUnlocked: vault.unlocked,
@@ -274,7 +291,7 @@ export async function POST(request: NextRequest) {
       toolName: string,
       args: Record<string, unknown>
     ) => {
-      const toolRes = await executeDecisionTool({
+      const toolRes = await executeStrategicAdviserTool({
         auth,
         vaultUnlocked: vault.unlocked,
         targetType: target.targetType,
@@ -316,20 +333,22 @@ export async function POST(request: NextRequest) {
             // If the proxy/model rejects function declarations on round 0,
             // pre-fetch the 4 read-only backend tools and run a grounded single-pass answer.
             if (round === 0 && !toolCallSucceeded && isUnsupportedToolsError(gapToolErr)) {
-              const [summaryRes, cashRes, marketRes, compareRes] = await Promise.all([
-                runTool('getPropertySummary', {}),
-                runTool('getCashFlow', {}),
-                runTool('getMarketEvidenceAndOffers', {}),
-                runTool('compareSellVsHold', {}),
+              const [liqRes, salesRes, whRes, opsRes, allocRes] = await Promise.all([
+                runTool('getPortfolioLiquiditySnapshot', {}),
+                runTool('getSalesVelocityAndTiming', {}),
+                runTool('getWarehouseShortagesAndProcessLinks', {}),
+                runTool('getOperationalSignalsAndAssets', {}),
+                runTool('evaluateCashAllocationPlan', {}),
               ]);
               const groundedPrompt = [
                 'داده‌های قطعی و به‌روز دریافت‌شده از ابزارهای سرور (فقط از همین اعداد استفاده کنید و محاسبه ذهنی انجام ندهید):',
-                `1) getPropertySummary:\n${JSON.stringify(summaryRes.output)}`,
-                `2) getCashFlow:\n${JSON.stringify(cashRes.output)}`,
-                `3) getMarketEvidenceAndOffers:\n${JSON.stringify(marketRes.output)}`,
-                `4) compareSellVsHold:\n${JSON.stringify(compareRes.output)}`,
+                `1) getPortfolioLiquiditySnapshot:\n${JSON.stringify(liqRes.output)}`,
+                `2) getSalesVelocityAndTiming:\n${JSON.stringify(salesRes.output)}`,
+                `3) getWarehouseShortagesAndProcessLinks:\n${JSON.stringify(whRes.output)}`,
+                `4) getOperationalSignalsAndAssets:\n${JSON.stringify(opsRes.output)}`,
+                `5) evaluateCashAllocationPlan:\n${JSON.stringify(allocRes.output)}`,
                 '',
-                'توجه: در این حالت امکان ثبت مستقیم کارت پیشنهاد تغییر پروفایل وجود ندارد؛ اگر کاربر قصد تغییر مفروضات را دارد، به او بگویید از تب «مفروضات» ذخیره کند.',
+                'توجه: در این حالت امکان نمایش کارت پیشنهاد ذخیره تنظیمات وجود ندارد؛ اگر کاربر خواست تنظیمات راهبردی را تغییر دهد، به او بگویید از پنل «تنظیمات راهبردی» ذخیره کند.',
                 '',
                 baseUserPrompt,
               ].join('\n\n');
@@ -391,7 +410,7 @@ export async function POST(request: NextRequest) {
             model: active.model,
             store: false,
             system_instruction: systemInstruction,
-            tools: DECISION_TOOL_DECLARATIONS as never,
+            tools: ADVISER_TOOL_DECLARATIONS as never,
             input: (round === 0 && turnInput.length === 1
               ? turnInput[0].text
               : turnInput) as never,

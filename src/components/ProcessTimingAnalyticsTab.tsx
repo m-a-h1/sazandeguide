@@ -134,7 +134,7 @@ export function ProcessTimingAnalyticsTab({
                 <CheckCircle2 className="h-5 w-5" />
               )}
             </div>
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-extrabold text-slate-900">
                   وضعیت زمانی کل پروژه: {projectStyle.label}
@@ -269,7 +269,7 @@ export function ProcessTimingAnalyticsTab({
               {report.topDelayContributors.map((item: StepTimingRow) => (
                 <div
                   key={item.key}
-                  className="flex items-start justify-between gap-3 rounded-xl border border-red-100 bg-red-50/40 p-2.5 text-xs"
+                  className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-3 rounded-xl border border-red-100 bg-red-50/40 p-2.5 text-xs"
                 >
                   <div className="min-w-0">
                     <div className="font-bold text-slate-900">{item.title}</div>
@@ -313,7 +313,7 @@ export function ProcessTimingAnalyticsTab({
               {report.topAheadContributors.map((item: StepTimingRow) => (
                 <div
                   key={item.key}
-                  className="flex items-start justify-between gap-3 rounded-xl border border-emerald-100 bg-emerald-50/40 p-2.5 text-xs"
+                  className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-3 rounded-xl border border-emerald-100 bg-emerald-50/40 p-2.5 text-xs"
                 >
                   <div className="min-w-0">
                     <div className="font-bold text-slate-900">{item.title}</div>
@@ -354,15 +354,15 @@ export function ProcessTimingAnalyticsTab({
               مقایسه مدت تخمینی با واقعی/سپری‌شده، تاریخ برنامه‌ای با واقعی/پیش‌بینی و منشأ هر عقب‌افتادگی.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
+          <div className="flex w-full sm:w-auto flex-wrap items-center gap-2">
+            <div className="relative min-w-0 flex-1 sm:flex-none">
               <Search className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="جستجوی مرحله، فاز یا مسئول..."
-                className="w-48 rounded-lg border border-slate-300 bg-white py-1.5 pr-8 pl-2.5 text-xs focus:border-sky-700 focus:outline-none"
+                className="w-full sm:w-48 rounded-lg border border-slate-300 bg-white py-1.5 pr-8 pl-2.5 text-xs focus:border-sky-700 focus:outline-none"
               />
             </div>
             <select
@@ -371,7 +371,7 @@ export function ProcessTimingAnalyticsTab({
                 setHealthFilter(e.target.value as 'all' | ScheduleHealth)
               }
               aria-label="فیلتر وضعیت زمانی"
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+              className="w-full sm:w-auto rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700"
             >
               <option value="all">همه وضعیت‌های زمانی</option>
               <option value="behind">فقط عقب‌تر از برنامه</option>

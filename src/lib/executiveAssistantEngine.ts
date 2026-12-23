@@ -602,6 +602,10 @@ export async function ensureDailyReviewOncePerDay(builderId: number): Promise<vo
   activeReviewLocks.add(builderId);
   try {
     await runDailyReviewForAllActiveProjects({ builderId, trigger: 'daily' });
+    const { ensurePeriodicWarehouseSyncOncePerDay } = await import(
+      './warehousingAiEngine'
+    );
+    await ensurePeriodicWarehouseSyncOncePerDay(builderId);
     lastAutoReviewDayByBuilder.set(builderId, today);
   } catch {
     // Non-blocking background daily check

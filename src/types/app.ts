@@ -218,6 +218,7 @@ export type AppSection =
   | 'shared_folders'
   | 'projects'
   | 'build_process'
+  | 'warehousing'
   | 'project_sales'
   | 'properties'
   | 'decision_chat'
@@ -930,7 +931,27 @@ export interface TreasuryTransaction {
   updatedAt?: string;
 }
 
-export type DecisionTargetType = 'project' | 'property_asset';
+export type DecisionTargetType = 'portfolio' | 'project' | 'property_asset';
+
+export interface AdviserStrategySettings {
+  id: number;
+  builderId: number;
+  currency: ProjectCurrency;
+  planningHorizonMonths: number;
+  cashSafetyBufferAmount: number;
+  maxIdleCashAmount: number;
+  annualInflationAssumptionPercent: number;
+  hedgingNotes: string;
+  updatedBy: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface SeasonalSalesAdapterResult {
+  status: 'not_connected' | 'connected';
+  seasonalSummary: string | null;
+  note: string;
+}
 
 export interface AlternativeOpportunityInput {
   title: string;

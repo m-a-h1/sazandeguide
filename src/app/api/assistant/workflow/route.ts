@@ -84,7 +84,7 @@ function clearDownstreamPlannedDates(
 
 export async function GET(request: NextRequest) {
   const { auth, response } = await requireAuth(request, {
-    anyOfSections: ['build_process', 'detailed', 'expenses'],
+    anyOfSections: ['build_process', 'detailed', 'expenses', 'warehousing'],
   });
   if (response || !auth) return response!;
 

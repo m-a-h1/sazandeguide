@@ -27,6 +27,7 @@ import {
   Sliders,
   Upload,
   UserCog,
+  Warehouse,
   X,
 } from 'lucide-react';
 import { AuthProvider, useAuth, type AuthUser } from './context/AuthContext';
@@ -67,6 +68,7 @@ import { SettingsView } from './components/SettingsView';
 import { AdminPushPromptHost } from './components/ReportPushNotificationControl';
 import { ExecutiveAssistantWidget } from './components/ExecutiveAssistantWidget';
 import { BuildProcessAssistantView } from './components/BuildProcessAssistantView';
+import { WarehousingView } from './components/WarehousingView';
 
 const NAV_ITEMS: Array<{
   id: AppSection;
@@ -84,9 +86,10 @@ const NAV_ITEMS: Array<{
   { id: 'shared_folders', label: 'پوشه‌های اشتراکی', icon: Share2 },
   { id: 'projects', label: 'مدیریت پروژه‌ها', icon: Building2 },
   { id: 'build_process', label: 'نقشه فرایند ساخت (۰ تا ۱۰۰)', icon: GitFork },
+  { id: 'warehousing', label: 'انبارداری و مصالح', icon: Warehouse },
   { id: 'project_sales', label: 'فروش پروژه و سهام', icon: PieChart },
   { id: 'properties', label: 'املاک و دارایی‌ها', icon: Briefcase },
-  { id: 'decision_chat', label: 'مشاوره فروش یا نگهداری', icon: Scale },
+  { id: 'decision_chat', label: 'مشاوره نقدینگی و تورم', icon: Scale },
   { id: 'reports', label: 'گزارش روزانه', icon: Mic },
   { id: 'admin_reports', label: 'گزارش‌های کاربران', icon: ClipboardCheck },
   { id: 'team', label: 'کاربران و نقش‌ها', icon: UserCog },
@@ -225,7 +228,7 @@ function MainWorkspaceShell() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
       {mobileMenuOpen && (
         <div
           className="fixed inset-0 z-40 bg-slate-900/40 lg:hidden"
@@ -236,8 +239,10 @@ function MainWorkspaceShell() {
 
       {/* RTL Sidebar (Non-scrolling fixed viewport rail on desktop) */}
       <aside
-        className={`fixed inset-y-0 right-0 z-40 flex w-68 flex-col overflow-y-auto border-l border-slate-200 bg-white transition-transform duration-200 lg:sticky lg:top-0 lg:h-dvh lg:shrink-0 lg:overflow-hidden lg:translate-x-0 ${
-          mobileMenuOpen ? 'translate-x-0' : 'translate-x-full'
+        className={`fixed inset-y-0 right-0 z-40 flex w-68 max-w-[85vw] flex-col overflow-y-auto border-l border-slate-200 bg-white transition-[transform,visibility] duration-200 lg:sticky lg:top-0 lg:h-dvh lg:max-w-none lg:shrink-0 lg:overflow-hidden lg:translate-x-0 lg:visible lg:pointer-events-auto ${
+          mobileMenuOpen
+            ? 'translate-x-0 visible pointer-events-auto'
+            : 'translate-x-full invisible pointer-events-none'
         }`}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3.5">
@@ -420,8 +425,8 @@ function MainWorkspaceShell() {
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-2 border-b border-slate-200 bg-white px-3 py-2.5 sm:flex-nowrap sm:gap-4 sm:px-6 sm:py-3">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
@@ -444,14 +449,16 @@ function MainWorkspaceShell() {
                         : section === 'properties'
                           ? 'املاک و دارایی‌ها (محرمانه)'
                           : section === 'decision_chat'
-                            ? 'مشاوره تصمیم‌گیری فروش یا نگهداری'
+                            ? 'مشاوره نقدینگی، زمان فروش و تورم'
                             : section === 'project_sales'
                             ? 'فروش پروژه، سهام و لیست انتظار'
                             : section === 'shared_folders'
                               ? 'پوشه‌های اشتراکی و همگام‌سازی زنده'
-                              : section === 'build_process'
-                                ? `${activeProject ? `${activeProject.name} — ` : ''}نقشه فرایند ساخت (۰ تا ۱۰۰)`
-                                : section === 'media'
+                                : section === 'build_process'
+                                  ? `${activeProject ? `${activeProject.name} — ` : ''}نقشه فرایند ساخت (۰ تا ۱۰۰)`
+                                  : section === 'warehousing'
+                                    ? 'انبارداری و مصالح پروژه‌ها'
+                                    : section === 'media'
                                 ? `${activeProject ? `${activeProject.name} — ` : ''}فایل‌ها و رسانه`
                                 : section === 'settings'
                                   ? 'تنظیمات'
@@ -461,7 +468,7 @@ function MainWorkspaceShell() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:flex-nowrap sm:gap-2 sm:shrink-0">
             <PWAInstallButton variant="header" />
             {section === 'team' && isWorkspaceAdmin ? (
               <button
@@ -518,6 +525,7 @@ function MainWorkspaceShell() {
               section === 'project_sales' ||
               section === 'settings' ||
               section === 'build_process' ||
+              section === 'warehousing' ||
               section === 'shared_folders' ? null : (section === 'detailed' || !allowedSections.includes('expenses')) &&
               allowedSections.includes('detailed') ? (
               <button
@@ -579,7 +587,7 @@ function MainWorkspaceShell() {
           </div>
         )}
 
-        <main className="mx-auto w-full max-w-[1320px] flex-1 p-4 sm:p-6">
+        <main className="mx-auto w-full min-w-0 max-w-[1320px] flex-1 p-3 sm:p-6">
           {allowedSections.length === 0 ? (
             <div className="rounded-xl border border-amber-200 bg-white p-10 text-center">
               <ShieldAlert className="mx-auto h-10 w-10 text-amber-600" />
@@ -712,6 +720,9 @@ function MainWorkspaceShell() {
                 allowedSections.includes('build_process') && (
                   <BuildProcessAssistantView />
                 )}
+
+              {section === 'warehousing' &&
+                allowedSections.includes('warehousing') && <WarehousingView />}
 
               {section === 'project_sales' &&
                 allowedSections.includes('project_sales') && (

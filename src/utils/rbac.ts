@@ -64,6 +64,11 @@ export const SECTION_DEFINITIONS: SectionDefinition[] = [
     description: 'نقشه درختی فرایند ساخت پروژه از صفر تا صد، مدیریت وابستگی‌ها، زمان‌بندی، یادآوری‌ها و دستیار اجرایی',
   },
   {
+    id: 'warehousing',
+    label: 'انبارداری و مصالح',
+    description: 'مدیریت موجودی مصالح انبار، تخصیص اختصاصی به پروژه‌ها، اتصال به مراحل پیشرفت، پیشنهاد دوره‌ای هوشمند و هشدار زمان تأمین',
+  },
+  {
     id: 'project_sales',
     label: 'فروش پروژه و سهام',
     description: 'فروش سهمی و واحدی پروژه‌ها، قیمت‌گذاری طبقات، سهامداران و لیست انتظار',
@@ -76,8 +81,8 @@ export const SECTION_DEFINITIONS: SectionDefinition[] = [
   },
   {
     id: 'decision_chat',
-    label: 'مشاوره فروش یا نگهداری',
-    description: 'گفت‌وگوی تحلیلی فروش فوری یا نگهداری پروژه‌ها و املاک با محاسبات جریان نقد (مخصوص ادمین)',
+    label: 'مشاوره نقدینگی و تورم',
+    description: 'تحلیل نیاز نقدی، زمان‌بندی فروش و تبدیل نقدینگی مازاد به مصالح و دارایی واقعی (مخصوص ادمین)',
     adminOnly: true,
   },
   {
@@ -132,17 +137,17 @@ export const ROLE_PRESET_TEMPLATES: RolePresetTemplate[] = [
   },
   {
     name: 'سرپرست کارگاه',
-    description: 'ثبت هزینه‌های جزئی روزانه، فایل‌ها و مستندات پروژه، پوشه‌های اشتراکی، گزارش کار روزانه و دسته‌بندی‌ها',
-    allowedSections: ['detailed', 'categories', 'media', 'shared_folders', 'reports'],
+    description: 'ثبت هزینه‌های جزئی روزانه، انبارداری و مصالح، فایل‌ها و مستندات پروژه، پوشه‌های اشتراکی، گزارش کار روزانه و دسته‌بندی‌ها',
+    allowedSections: ['detailed', 'categories', 'warehousing', 'media', 'shared_folders', 'reports'],
   },
   {
     name: 'مهندس دفتر فنی و برآورد',
-    description: 'مدیریت اقلام جزئی، نرخ‌های تعدیل، نسخه‌های قیمت‌گذاری، فایل‌ها و پوشه‌های اشتراکی',
-    allowedSections: ['dashboard', 'detailed', 'expenses', 'versions', 'categories', 'media', 'shared_folders', 'reports'],
+    description: 'مدیریت اقلام جزئی، انبارداری، نرخ‌های تعدیل، نسخه‌های قیمت‌گذاری، فایل‌ها و پوشه‌های اشتراکی',
+    allowedSections: ['dashboard', 'detailed', 'expenses', 'versions', 'categories', 'warehousing', 'media', 'shared_folders', 'reports'],
   },
   {
     name: 'مدیر پروژه',
-    description: 'دسترسی عملیاتی کامل به پروژه‌ها، فروش پروژه و سهام، فایل‌ها، پوشه‌های اشتراکی، طرف‌حساب‌ها، خزانه‌داری و گزارش روزانه (به‌جز مدیریت کاربران)',
+    description: 'دسترسی عملیاتی کامل به پروژه‌ها، انبارداری، فروش پروژه و سهام، فایل‌ها، پوشه‌های اشتراکی، طرف‌حساب‌ها، خزانه‌داری و گزارش روزانه (به‌جز مدیریت کاربران)',
     allowedSections: [
       'dashboard',
       'detailed',
@@ -155,6 +160,7 @@ export const ROLE_PRESET_TEMPLATES: RolePresetTemplate[] = [
       'shared_folders',
       'projects',
       'build_process',
+      'warehousing',
       'project_sales',
       'reports',
     ],

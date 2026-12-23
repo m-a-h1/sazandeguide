@@ -125,6 +125,14 @@ export async function verifyDecisionTargetOwnership(
   currency: ProjectCurrency;
 }> {
   await connectToDatabase();
+  if (targetType === 'portfolio') {
+    return {
+      exists: targetId === 0,
+      ownerBuilderId: targetId === 0 ? builderId : null,
+      title: 'کل مجموعه (تحلیل یکپارچه)',
+      currency: 'تومان',
+    };
+  }
   if (targetType === 'project') {
     const project = await ProjectModel.findOne({ id: targetId, userId: builderId })
       .select({ id: 1, userId: 1, name: 1, currency: 1 })

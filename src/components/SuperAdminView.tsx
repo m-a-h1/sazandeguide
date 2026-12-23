@@ -281,25 +281,25 @@ export function SuperAdminView() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 text-slate-900">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white px-4 py-3.5 sm:px-6">
-        <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-white">
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white px-3 py-3 sm:px-6 sm:py-3.5">
+        <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white sm:h-10 sm:w-10">
               <ShieldCheck className="h-5 w-5" />
             </div>
-            <div>
-              <h1 className="text-base font-extrabold text-slate-900">
+            <div className="min-w-0">
+              <h1 className="text-sm font-extrabold text-slate-900 sm:text-base">
                 پنل مدیر کل سامانه
               </h1>
-              <p className="text-xs text-slate-500">
+              <p className="truncate text-[11px] text-slate-500 sm:text-xs">
                 تعریف و مدیریت حساب کاربری سازندگان ({user?.displayName || 'مدیر کل'})
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
             <button
               type="button"
               onClick={() => {
@@ -335,14 +335,14 @@ export function SuperAdminView() {
         <div
           role="tablist"
           aria-label="بخش‌های پنل مدیر کل"
-          className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xs w-fit"
+          className="flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xs sm:w-fit"
         >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'builders'}
             onClick={() => setActiveTab('builders')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-[11px] font-bold transition-colors whitespace-nowrap sm:px-4 sm:text-xs ${
               activeTab === 'builders'
                 ? 'bg-slate-900 text-white shadow-xs'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -356,7 +356,7 @@ export function SuperAdminView() {
             role="tab"
             aria-selected={activeTab === 'mindmap'}
             onClick={() => setActiveTab('mindmap')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-[11px] font-bold transition-colors whitespace-nowrap sm:px-4 sm:text-xs ${
               activeTab === 'mindmap'
                 ? 'bg-slate-900 text-white shadow-xs'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'

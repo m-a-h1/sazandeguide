@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUp,
   BarChart3,
   Bell,
   Bot,
@@ -11,6 +12,7 @@ import {
   Clock,
   Coins,
   GitBranch,
+  List,
   Maximize2,
   Plus,
   RefreshCw,
@@ -149,6 +151,7 @@ export function BuildProcessAssistantView() {
 
   // Active view tab divider (Root Tree Map vs Timing Analytics vs Prices & Expenses)
   const [activeTab, setActiveTab] = useState<'map' | 'timing' | 'prices'>('map');
+  const [mapViewMode, setMapViewMode] = useState<'map' | 'list'>('map');
   const [focusedPriceStepKey, setFocusedPriceStepKey] = useState<string | null>(
     null
   );
@@ -208,17 +211,55 @@ export function BuildProcessAssistantView() {
 
   // Interactive pan & zoom state for the root-tree canvas
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const canvasCardRef = useRef<HTMLDivElement | null>(null);
   const inspectorRef = useRef<HTMLElement | null>(null);
   const [zoom, setZoom] = useState(0.86);
   const [pan, setPan] = useState({ x: 0, y: 12 });
+  const zoomRef = useRef(zoom);
+  const panRef = useRef(pan);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(
+    new Map()
+  );
   const dragStateRef = useRef<{
     active: boolean;
+    pointerId: number | null;
     startX: number;
     startY: number;
     originX: number;
     originY: number;
-  }>({ active: false, startX: 0, startY: 0, originX: 0, originY: 0 });
+    moved: boolean;
+  }>({
+    active: false,
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    originX: 0,
+    originY: 0,
+    moved: false,
+  });
+  const pinchStateRef = useRef<{
+    active: boolean;
+    startDist: number;
+    startZoom: number;
+    worldX: number;
+    worldY: number;
+  }>({
+    active: false,
+    startDist: 0,
+    startZoom: 1,
+    worldX: 0,
+    worldY: 0,
+  });
+  const suppressNodeClickRef = useRef(false);
   const [isPanning, setIsPanning] = useState(false);
+
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+
+  useEffect(() => {
+    panRef.current = pan;
+  }, [pan]);
 
   // Template save modal
   const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
@@ -340,54 +381,189 @@ export function BuildProcessAssistantView() {
     const vp = viewportRef.current;
     if (!vp || layout.width <= 0) return;
     const rect = vp.getBoundingClientRect();
-    const fitScale = Math.min(1, Math.max(0.42, (rect.width - 48) / layout.width));
+    if (rect.width <= 0) return;
+    const padX = rect.width < 640 ? 16 : 48;
+    const minScale = rect.width < 640 ? 0.2 : 0.35;
+    const fitScale = Math.min(
+      1,
+      Math.max(minScale, (rect.width - padX) / layout.width)
+    );
     const centeredX = (rect.width - layout.width * fitScale) / 2;
     setZoom(Number(fitScale.toFixed(2)));
     setPan({ x: Math.round(centeredX), y: 12 });
   }, [layout.width]);
 
-  // Fit tree nicely on initial load of a workflow
+  // Fit tree nicely on initial load of a workflow or when switching back to map view
   useEffect(() => {
-    if (workflow && activeActivities.length > 0) {
+    if (
+      workflow &&
+      activeActivities.length > 0 &&
+      activeTab === 'map' &&
+      mapViewMode === 'map'
+    ) {
       const id = window.setTimeout(fitView, 80);
       return () => window.clearTimeout(id);
     }
     return undefined;
-  }, [workflow?.id, activeActivities.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [workflow?.id, activeActivities.length > 0, activeTab, mapViewMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Pointer drag pan handlers
+  // Pointer drag pan & two-finger touch pinch-to-zoom handlers
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || activeActivities.length === 0) return;
+    if (activeActivities.length === 0) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     const target = e.target as HTMLElement;
     if (
       target.closest(
-        '[data-tree-node="true"], [data-no-pan="true"], button, a, input, select, textarea, [role="button"]'
+        '[data-no-pan="true"], button, a, input, select, textarea'
       )
     ) {
       return;
     }
+    const isOnNode = Boolean(target.closest('[data-tree-node="true"]'));
+    if (e.pointerType === 'mouse' && isOnNode) {
+      return;
+    }
+
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (activePointersRef.current.size === 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const midX = (pts[0].x + pts[1].x) / 2;
+      const midY = (pts[0].y + pts[1].y) / 2;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const localX = midX - rect.left;
+      const localY = midY - rect.top;
+      const currZoom = zoomRef.current;
+      const currPan = panRef.current;
+      pinchStateRef.current = {
+        active: true,
+        startDist: Math.max(dist, 1),
+        startZoom: currZoom,
+        worldX: (localX - currPan.x) / currZoom,
+        worldY: (localY - currPan.y) / currZoom,
+      };
+      dragStateRef.current.active = false;
+      suppressNodeClickRef.current = true;
+      setIsPanning(true);
+      return;
+    }
+
     dragStateRef.current = {
       active: true,
+      pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      originX: pan.x,
-      originY: pan.y,
+      originX: panRef.current.x,
+      originY: panRef.current.y,
+      moved: false,
     };
-    setIsPanning(true);
-    e.currentTarget.setPointerCapture(e.pointerId);
+    if (e.pointerType === 'mouse') {
+      setIsPanning(true);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if capture is unsupported
+      }
+    }
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    if (pinchStateRef.current.active && activePointersRef.current.size >= 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const midX = (pts[0].x + pts[1].x) / 2;
+      const midY = (pts[0].y + pts[1].y) / 2;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const localX = midX - rect.left;
+      const localY = midY - rect.top;
+      const nextZoom = Number(
+        Math.min(
+          1.5,
+          Math.max(
+            0.2,
+            pinchStateRef.current.startZoom * (dist / pinchStateRef.current.startDist)
+          )
+        ).toFixed(2)
+      );
+      setZoom(nextZoom);
+      setPan({
+        x: Math.round(localX - pinchStateRef.current.worldX * nextZoom),
+        y: Math.round(localY - pinchStateRef.current.worldY * nextZoom),
+      });
+      suppressNodeClickRef.current = true;
+      return;
+    }
+
     if (!dragStateRef.current.active) return;
-    setPan({
-      x: dragStateRef.current.originX + (e.clientX - dragStateRef.current.startX),
-      y: dragStateRef.current.originY + (e.clientY - dragStateRef.current.startY),
-    });
+    if (
+      dragStateRef.current.pointerId !== null &&
+      e.pointerId !== dragStateRef.current.pointerId
+    ) {
+      return;
+    }
+    const dx = e.clientX - dragStateRef.current.startX;
+    const dy = e.clientY - dragStateRef.current.startY;
+    if (!dragStateRef.current.moved && Math.hypot(dx, dy) > 6) {
+      dragStateRef.current.moved = true;
+      suppressNodeClickRef.current = true;
+      setIsPanning(true);
+    }
+    if (dragStateRef.current.moved || e.pointerType === 'mouse') {
+      setPan({
+        x: dragStateRef.current.originX + dx,
+        y: dragStateRef.current.originY + dy,
+      });
+    }
   };
 
-  const handleCanvasPointerUp = () => {
-    dragStateRef.current.active = false;
-    setIsPanning(false);
+  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+
+    if (pinchStateRef.current.active && activePointersRef.current.size < 2) {
+      pinchStateRef.current.active = false;
+      const remaining = Array.from(activePointersRef.current.entries())[0];
+      if (remaining) {
+        dragStateRef.current = {
+          active: true,
+          pointerId: remaining[0],
+          startX: remaining[1].x,
+          startY: remaining[1].y,
+          originX: panRef.current.x,
+          originY: panRef.current.y,
+          moved: true,
+        };
+      } else {
+        dragStateRef.current.active = false;
+        dragStateRef.current.pointerId = null;
+        setIsPanning(false);
+      }
+      window.setTimeout(() => {
+        if (activePointersRef.current.size === 0) {
+          suppressNodeClickRef.current = false;
+        }
+      }, 80);
+      return;
+    }
+
+    if (dragStateRef.current.pointerId === e.pointerId) {
+      const didMove = dragStateRef.current.moved;
+      dragStateRef.current.active = false;
+      dragStateRef.current.pointerId = null;
+      dragStateRef.current.moved = false;
+      setIsPanning(false);
+      if (didMove) {
+        window.setTimeout(() => {
+          suppressNodeClickRef.current = false;
+        }, 80);
+      } else {
+        suppressNodeClickRef.current = false;
+      }
+    }
   };
 
   // Smooth direct wheel zoom on the map viewport (non-passive so scrolling zooms map without scrolling page)
@@ -397,13 +573,13 @@ export function BuildProcessAssistantView() {
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const delta = e.deltaY < 0 ? 0.06 : -0.06;
-      setZoom((z) => Number(Math.min(1.5, Math.max(0.35, z + delta)).toFixed(2)));
+      setZoom((z) => Number(Math.min(1.5, Math.max(0.2, z + delta)).toFixed(2)));
     };
     vp.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       vp.removeEventListener('wheel', onWheel);
     };
-  }, [workflow?.id, activeTab]);
+  }, [workflow?.id, activeTab, mapViewMode]);
 
   // Helper to select a node and auto-scroll to the edit form on phone/tablet sizes
   const handleSelectNode = useCallback((activityKey: string) => {
@@ -466,6 +642,34 @@ export function BuildProcessAssistantView() {
         : null,
     [pricesReport.rows, selectedKey]
   );
+
+  // Grouped activities in tree order for the readable mobile-friendly list view
+  const phaseGroups = useMemo(() => {
+    const map = new Map<
+      string,
+      { phaseLabel: string; activities: WorkflowActivity[]; completedCount: number }
+    >();
+    const orderedActivities = layout.nodes.map((n) => n.activity);
+    for (const act of orderedActivities) {
+      const label = act.phaseLabel?.trim() || 'مراحل عمومی';
+      let group = map.get(label);
+      if (!group) {
+        group = { phaseLabel: label, activities: [], completedCount: 0 };
+        map.set(label, group);
+      }
+      group.activities.push(act);
+      if (act.status === 'completed') group.completedCount += 1;
+    }
+    return Array.from(map.values());
+  }, [layout.nodes]);
+
+  const priceRowByKey = useMemo(() => {
+    const map = new Map<string, (typeof pricesReport.rows)[number]>();
+    for (const row of pricesReport.rows) {
+      map.set(row.key, row);
+    }
+    return map;
+  }, [pricesReport.rows]);
 
   const handleJumpToStepFromTiming = useCallback(
     (activityKey: string) => {
@@ -763,31 +967,31 @@ export function BuildProcessAssistantView() {
   return (
     <div dir="rtl" className="space-y-4">
       {/* Top Toolbar */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="text-base font-extrabold text-slate-900 truncate">
+      <div className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 shadow-xs">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1 basis-[240px]">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-sm sm:text-base font-extrabold leading-snug text-slate-900">
                 نقشه فرایند ساخت (۰ تا ۱۰۰) — {activeProject.name}
               </h1>
               {workflow && (
-                <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-900 whitespace-nowrap">
+                <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] sm:text-[11px] font-bold text-sky-900 whitespace-nowrap">
                   همگام با چت دستیار
                 </span>
               )}
             </div>
-            <p className="mt-0.5 text-xs text-slate-500">
+            <p className="mt-1 text-[11px] sm:text-xs leading-5 text-slate-500">
               درخت ریشه‌ای وابستگی‌ها از زمین و مجوزها تا تحویل نهایی؛ زمان‌بندی، هوش مصنوعی و یادآوری‌ها دقیقاً بر اساس این نقشه کار می‌کنند.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex w-full sm:w-auto flex-wrap items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={openSyncedChat}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-700 bg-sky-50 px-3 py-2 text-xs font-bold text-sky-900 hover:bg-sky-100 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-700 bg-sky-50 px-2.5 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold text-sky-900 hover:bg-sky-100 whitespace-nowrap"
             >
-              <Bot className="h-4 w-4" />
+              <Bot className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
               گفت‌وگو با دستیار
             </button>
             {workflow && (
@@ -795,16 +999,16 @@ export function BuildProcessAssistantView() {
                 <button
                   type="button"
                   onClick={() => handleOpenAddChild(selectedKey ?? undefined)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-2.5 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold text-white hover:bg-slate-800 whitespace-nowrap"
                 >
-                  <Plus className="h-4 w-4" />
+                  <Plus className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                   افزودن مرحله
                 </button>
                 <button
                   type="button"
                   disabled={busy === 'review'}
                   onClick={handleRunDailyReview}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
                 >
                   <RefreshCw
                     className={`h-3.5 w-3.5 ${busy === 'review' ? 'animate-spin' : ''}`}
@@ -814,7 +1018,7 @@ export function BuildProcessAssistantView() {
                 <button
                   type="button"
                   onClick={() => setSaveTemplateOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                 >
                   <Save className="h-3.5 w-3.5" />
                   ذخیره الگو
@@ -822,7 +1026,7 @@ export function BuildProcessAssistantView() {
                 <button
                   type="button"
                   onClick={() => setClearModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-800 hover:bg-red-100 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold text-red-800 hover:bg-red-100 whitespace-nowrap"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   پاک‌سازی / بازنشانی
@@ -885,14 +1089,14 @@ export function BuildProcessAssistantView() {
           <div
             role="tablist"
             aria-label="بخش‌های نقشه فرایند ساخت"
-            className="mt-3 flex flex-wrap items-center gap-1 border-t border-slate-200 pt-2.5"
+            className="mt-3 flex flex-nowrap items-center gap-1 overflow-x-auto border-t border-slate-200 pt-2.5 pb-0.5 [-webkit-overflow-scrolling:touch]"
           >
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === 'map'}
               onClick={() => setActiveTab('map')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-bold transition-colors whitespace-nowrap ${
                 activeTab === 'map'
                   ? 'bg-slate-900 text-white shadow-xs'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -906,7 +1110,7 @@ export function BuildProcessAssistantView() {
               role="tab"
               aria-selected={activeTab === 'timing'}
               onClick={() => setActiveTab('timing')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-bold transition-colors whitespace-nowrap ${
                 activeTab === 'timing'
                   ? 'bg-slate-900 text-white shadow-xs'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -931,7 +1135,7 @@ export function BuildProcessAssistantView() {
               role="tab"
               aria-selected={activeTab === 'prices'}
               onClick={() => setActiveTab('prices')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-bold transition-colors whitespace-nowrap ${
                 activeTab === 'prices'
                   ? 'bg-slate-900 text-white shadow-xs'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -1118,90 +1322,288 @@ export function BuildProcessAssistantView() {
       ) : (
         /* Main Split View: Root-Tree Drafting Canvas + Side Inspector */
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
-          {/* Interactive Pan/Zoom Root-Tree Canvas */}
-          <div className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+          {/* Interactive Pan/Zoom Root-Tree Canvas or Mobile-Friendly Step List */}
+          <div
+            ref={canvasCardRef}
+            className="flex min-w-0 scroll-mt-4 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs"
+          >
             {/* Canvas Controls Bar */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs">
-              <div className="flex items-center gap-2 text-slate-600">
-                <span className="font-bold text-slate-800">بوم درخت ریشه‌ای</span>
-                <span className="hidden sm:inline text-[11px] text-slate-500">
-                  برای جابه‌جایی بوم را بکشید؛ برای زوم اسکرول یا نوار بزرگ‌نمایی
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setZoom((z) => Number(Math.max(0.35, z - 0.1).toFixed(2)))
-                  }
-                  title="کوچک‌نمایی"
-                  aria-label="کوچک‌نمایی"
-                  className="rounded-md border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-slate-100"
+              <div className="flex flex-wrap items-center gap-2 text-slate-600">
+                <div
+                  role="group"
+                  aria-label="حالت نمایش مراحل"
+                  className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5"
                 >
-                  <ZoomOut className="h-3.5 w-3.5" />
-                </button>
-                <div className="flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2 py-1">
-                  <input
-                    type="range"
-                    min={35}
-                    max={150}
-                    step={5}
-                    value={Math.round(zoom * 100)}
-                    onChange={(e) =>
-                      setZoom(Number((Number(e.target.value) / 100).toFixed(2)))
-                    }
-                    aria-label="نوار بزرگ‌نمایی نقشه"
-                    title="بزرگ‌نمایی و کوچک‌نمایی نقشه"
-                    className="h-1.5 w-24 sm:w-32 cursor-pointer accent-sky-700"
-                  />
-                  <span className="w-9 text-center text-[11px] font-bold tabular-nums text-slate-700">
-                    {toPersianDigits(Math.round(zoom * 100))}٪
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setMapViewMode('map')}
+                    aria-pressed={mapViewMode === 'map'}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                      mapViewMode === 'map'
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <GitBranch className="h-3 w-3" />
+                    نقشه
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMapViewMode('list')}
+                    aria-pressed={mapViewMode === 'list'}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                      mapViewMode === 'list'
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <List className="h-3 w-3" />
+                    لیست مراحل
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setZoom((z) => Number(Math.min(1.5, z + 0.1).toFixed(2)))
-                  }
-                  title="بزرگ‌نمایی"
-                  aria-label="بزرگ‌نمایی"
-                  className="rounded-md border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-slate-100"
-                >
-                  <ZoomIn className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={fitView}
-                  title="تنظیم کامل دید"
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                >
-                  <Maximize2 className="h-3 w-3" />
-                  تنظیم دید
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setZoom(0.9);
-                    setPan({ x: 0, y: 12 });
-                  }}
-                  title="بازنشانی نما"
-                  aria-label="بازنشانی نما"
-                  className="rounded-md border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-slate-100"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                </button>
+                {mapViewMode === 'map' && (
+                  <span className="hidden sm:inline text-[11px] text-slate-500">
+                    برای جابه‌جایی بوم را بکشید؛ برای زوم اسکرول یا نیشگون دو انگشتی
+                  </span>
+                )}
               </div>
+
+              {mapViewMode === 'map' && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setZoom((z) => Number(Math.max(0.2, z - 0.1).toFixed(2)))
+                    }
+                    title="کوچک‌نمایی"
+                    aria-label="کوچک‌نمایی"
+                    className="rounded-md border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-slate-100"
+                  >
+                    <ZoomOut className="h-3.5 w-3.5" />
+                  </button>
+                  <div className="flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2 py-1">
+                    <input
+                      type="range"
+                      min={20}
+                      max={150}
+                      step={5}
+                      value={Math.round(zoom * 100)}
+                      onChange={(e) =>
+                        setZoom(Number((Number(e.target.value) / 100).toFixed(2)))
+                      }
+                      aria-label="نوار بزرگ‌نمایی نقشه"
+                      title="بزرگ‌نمایی و کوچک‌نمایی نقشه"
+                      className="h-1.5 w-20 sm:w-32 cursor-pointer accent-sky-700"
+                    />
+                    <span className="w-8 sm:w-9 text-center text-[11px] font-bold tabular-nums text-slate-700">
+                      {toPersianDigits(Math.round(zoom * 100))}٪
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setZoom((z) => Number(Math.min(1.5, z + 0.1).toFixed(2)))
+                    }
+                    title="بزرگ‌نمایی"
+                    aria-label="بزرگ‌نمایی"
+                    className="rounded-md border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-slate-100"
+                  >
+                    <ZoomIn className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={fitView}
+                    title="تنظیم کامل دید"
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    <Maximize2 className="h-3 w-3" />
+                    <span className="hidden sm:inline">تنظیم دید</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setZoom(0.9);
+                      setPan({ x: 0, y: 12 });
+                    }}
+                    title="بازنشانی نما"
+                    aria-label="بازنشانی نما"
+                    className="rounded-md border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-slate-100"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
             </div>
 
-            {/* Viewport */}
+            {mapViewMode === 'list' ? (
+              <div
+                dir="rtl"
+                className="space-y-4 bg-slate-50/70 p-3 sm:p-4 lg:max-h-[680px] lg:overflow-y-auto"
+              >
+                {activeActivities.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center space-y-3">
+                    <GitBranch className="h-9 w-9 text-slate-400" />
+                    <h3 className="text-sm font-extrabold text-slate-900">
+                      نقشه این پروژه فعلاً خالی است
+                    </h3>
+                    <p className="text-xs leading-5 text-slate-600">
+                      می‌توانید مراحل و شاخه‌های پروژه را از صفر خودتان بسازید یا الگوی استاندارد ۲۴ مرحله‌ای (۰ تا ۱۰۰) را دوباره بارگذاری کنید.
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenAddChild(undefined)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800"
+                      >
+                        <Plus className="h-4 w-4" />
+                        افزودن اولین مرحله
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy === 'reseed_map'}
+                        onClick={() => void handleReseedMap()}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-bold text-sky-900 hover:bg-sky-100 disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${busy === 'reseed_map' ? 'animate-spin' : ''}`}
+                        />
+                        بارگذاری الگوی کامل (۲۴ مرحله)
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  phaseGroups.map((group) => (
+                    <section key={group.phaseLabel} className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 px-1">
+                        <h3 className="text-xs font-extrabold text-slate-800">
+                          {group.phaseLabel}
+                        </h3>
+                        <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-600 tabular-nums">
+                          {toPersianDigits(group.completedCount)} از{' '}
+                          {toPersianDigits(group.activities.length)} تکمیل
+                        </span>
+                      </div>
+                      <div className="space-y-2">
+                        {group.activities.map((act) => {
+                          const meta = STATUS_META[act.status];
+                          const isSelected = selectedKey === act.key;
+                          const stepPrice = priceRowByKey.get(act.key);
+                          return (
+                            <div
+                              key={act.key}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => handleSelectNode(act.key)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  handleSelectNode(act.key);
+                                }
+                              }}
+                              className={`flex cursor-pointer flex-col gap-2 rounded-xl border border-r-4 bg-white p-3 text-right shadow-2xs transition-colors ${
+                                meta.accent
+                              } ${
+                                isSelected
+                                  ? 'border-sky-600 ring-2 ring-sky-200'
+                                  : 'border-slate-200 hover:border-sky-300'
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span
+                                      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold ${meta.badge}`}
+                                    >
+                                      <span
+                                        className={`h-1.5 w-1.5 rounded-full ${meta.dot}`}
+                                      />
+                                      {meta.label}
+                                    </span>
+                                    {act.isSafetyMandatory && (
+                                      <span
+                                        title="علامت ایمنی (قابل ویرایش/حذف)"
+                                        className="inline-flex items-center gap-0.5 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800"
+                                      >
+                                        <ShieldAlert className="h-3 w-3" />
+                                        ایمنی
+                                      </span>
+                                    )}
+                                    {act.dependencies.length > 0 && (
+                                      <span className="text-[10px] text-slate-500 tabular-nums">
+                                        {toPersianDigits(act.dependencies.length)} وابستگی
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-xs font-extrabold leading-5 text-slate-900">
+                                    {act.title}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleOpenAddChild(act.key);
+                                  }}
+                                  className="shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-900"
+                                >
+                                  + شاخه
+                                </button>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-100 pt-1.5 text-[11px] text-slate-600 tabular-nums">
+                                <span className="inline-flex items-center gap-1">
+                                  <Clock className="h-3 w-3 text-slate-400" />
+                                  {act.estimatedDurationDays !== null
+                                    ? `${toPersianDigits(act.estimatedDurationDays)} روز`
+                                    : 'مدت نامشخص'}
+                                </span>
+                                <span>
+                                  {act.plannedStartDateJalali || '—'} →{' '}
+                                  {act.forecastEndDateJalali ||
+                                    act.plannedEndDateJalali ||
+                                    '—'}
+                                </span>
+                                {act.ownerName && (
+                                  <span className="text-slate-700 font-medium">
+                                    مسئول: {act.ownerName}
+                                  </span>
+                                )}
+                                {act.reminderRule?.enabled &&
+                                  act.reminderRule?.reminderDateJalali && (
+                                    <span className="inline-flex items-center gap-1 font-semibold text-sky-800">
+                                      <Bell className="h-3 w-3" />
+                                      {act.reminderRule.reminderDateJalali}
+                                    </span>
+                                  )}
+                                {stepPrice && stepPrice.actualExpenseTotal > 0 && (
+                                  <span className="font-bold text-emerald-800">
+                                    {formatCurrencyValue(
+                                      stepPrice.actualExpenseTotal,
+                                      activeProject.currency
+                                    )}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  ))
+                )}
+              </div>
+            ) : (
+            /* Interactive Viewport */
             <div
               ref={viewportRef}
               onPointerDown={handleCanvasPointerDown}
               onPointerMove={handleCanvasPointerMove}
               onPointerUp={handleCanvasPointerUp}
               onPointerCancel={handleCanvasPointerUp}
+              onPointerLeave={handleCanvasPointerUp}
               dir="ltr"
-              className={`relative h-[680px] overflow-hidden select-none bg-slate-50 [background-image:radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:20px_20px] ${
+              className={`relative h-[400px] sm:h-[540px] lg:h-[680px] overflow-hidden touch-none select-none bg-slate-50 [background-image:radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:20px_20px] ${
                 activeActivities.length === 0
                   ? 'cursor-default'
                   : isPanning
@@ -1385,6 +1787,7 @@ export function BuildProcessAssistantView() {
                       dir="rtl"
                       onClick={(e) => {
                         e.stopPropagation();
+                        if (suppressNodeClickRef.current) return;
                         handleSelectNode(act.key);
                       }}
                       style={{
@@ -1485,12 +1888,28 @@ export function BuildProcessAssistantView() {
               </div>
               )}
             </div>
+            )}
+            {mapViewMode === 'map' && activeActivities.length > 0 && (
+              <div
+                dir="rtl"
+                className="flex items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-3 py-1.5 text-[10px] text-slate-500 sm:hidden"
+              >
+                <span>با یک انگشت جابه‌جا کنید و با دو انگشت زوم کنید.</span>
+                <button
+                  type="button"
+                  onClick={() => setMapViewMode('list')}
+                  className="shrink-0 font-bold text-sky-800 hover:underline"
+                >
+                  نمای لیستی
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Side Inspector Panel */}
           <aside
             ref={inspectorRef}
-            className="flex max-h-[732px] scroll-mt-4 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs"
+            className="flex min-w-0 lg:max-h-[732px] scroll-mt-4 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs"
           >
             {!selectedActivity ? (
               <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
@@ -1515,7 +1934,7 @@ export function BuildProcessAssistantView() {
                 onSubmit={handleSaveNode}
                 className="flex min-h-0 flex-1 flex-col"
               >
-                <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-3">
+                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3">
                   <div className="min-w-0">
                     <div className="text-[10px] font-bold text-slate-500">
                       ویرایش گره نقشه فرایند
@@ -1524,17 +1943,32 @@ export function BuildProcessAssistantView() {
                       {selectedActivity.title}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedKey(null)}
-                    aria-label="بستن پنل ویرایش"
-                    className="rounded-md p-1 text-slate-500 hover:bg-slate-200"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        canvasCardRef.current?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'start',
+                        })
+                      }
+                      className="inline-flex lg:hidden items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-100"
+                    >
+                      <ArrowUp className="h-3 w-3" />
+                      نقشه
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedKey(null)}
+                      aria-label="بستن پنل ویرایش"
+                      className="rounded-md p-1 text-slate-500 hover:bg-slate-200"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
 
-                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 text-xs">
+                <div className="min-h-0 flex-1 space-y-3 lg:overflow-y-auto p-4 text-xs">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700">
                       عنوان مرحله
@@ -1926,10 +2360,10 @@ export function BuildProcessAssistantView() {
 
       {/* Add Step Modal */}
       {addModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center overflow-y-auto bg-slate-900/50 p-3 sm:p-4">
           <form
             onSubmit={handleAddSubmit}
-            className="w-full max-w-md space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xl text-xs"
+            className="my-auto max-h-[90dvh] w-full max-w-md space-y-3 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xl text-xs"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-slate-900">
@@ -2069,10 +2503,10 @@ export function BuildProcessAssistantView() {
 
       {/* Save Learned Template Modal */}
       {saveTemplateOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center overflow-y-auto bg-slate-900/50 p-3 sm:p-4">
           <form
             onSubmit={handleSaveAsTemplate}
-            className="w-full max-w-md space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xl text-xs"
+            className="my-auto max-h-[90dvh] w-full max-w-md space-y-3 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xl text-xs"
           >
             <h3 className="text-sm font-extrabold text-slate-900">
               ذخیره این نقشه به‌عنوان الگوی آموخته‌شده
@@ -2109,8 +2543,8 @@ export function BuildProcessAssistantView() {
 
       {/* Confirm Reminder Shift Modal */}
       {pendingConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4">
-          <div className="w-full max-w-lg space-y-3 rounded-2xl border border-amber-200 bg-white p-5 shadow-2xl text-xs">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center overflow-y-auto bg-slate-900/55 p-3 sm:p-4">
+          <div className="my-auto max-h-[90dvh] w-full max-w-lg space-y-3 overflow-y-auto rounded-2xl border border-amber-200 bg-white p-4 sm:p-5 shadow-2xl text-xs">
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
               <div>
@@ -2177,8 +2611,8 @@ export function BuildProcessAssistantView() {
       )}
       {/* Clear / Reseed Map Modal */}
       {clearModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4">
-          <div className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl text-xs">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center overflow-y-auto bg-slate-900/55 p-3 sm:p-4">
+          <div className="my-auto max-h-[90dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xl text-xs">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-2.5">
                 <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />

@@ -20,9 +20,6 @@ export const metadata: Metadata = {
     statusBarStyle: 'default',
     title: 'مدیریت ساخت',
   },
-  other: {
-    'mobile-web-app-capable': 'yes',
-  },
   icons: {
     icon: [
       { url: '/favicon.ico', sizes: 'any' },

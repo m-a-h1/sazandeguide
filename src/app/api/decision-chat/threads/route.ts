@@ -8,7 +8,7 @@ import { requirePropertiesAdmin } from '../../../../lib/propertiesVaultAuth';
 import { isPropertiesVaultUnlockedForRequest } from '../../../../lib/propertyDecisionTools';
 import { handleRouteError, parsePositiveIntId } from '../../../../lib/serverAuth';
 import type { DecisionTargetType } from '../../../../types/app';
-import { authorizeDecisionToolCall } from '../../../../utils/propertyDecision';
+import { authorizeAdviserScope } from '../../../../utils/strategicAdviser';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -17,6 +17,12 @@ function parseTarget(
   targetTypeRaw: unknown,
   targetIdRaw: unknown
 ): { targetType: DecisionTargetType; targetId: number } | null {
+  if (targetTypeRaw === 'portfolio') {
+    const raw = String(targetIdRaw ?? '0');
+    const targetId = Number(raw);
+    if (targetId !== 0) return null;
+    return { targetType: 'portfolio', targetId: 0 };
+  }
   if (targetTypeRaw !== 'project' && targetTypeRaw !== 'property_asset') {
     return null;
   }
@@ -47,7 +53,7 @@ export async function GET(request: NextRequest) {
         target.targetType,
         target.targetId
       );
-      const check = authorizeDecisionToolCall({
+      const check = authorizeAdviserScope({
         actorType: auth.actorType,
         builderId: auth.dbUserId,
         vaultUnlocked: vault.unlocked,
@@ -82,7 +88,9 @@ export async function GET(request: NextRequest) {
     });
     const threads = vault.unlocked
       ? allThreads
-      : allThreads.filter((t) => t.targetType === 'project');
+      : allThreads.filter(
+          (t) => t.targetType === 'portfolio' || t.targetType === 'project'
+        );
 
     return NextResponse.json(
       { threads },
@@ -117,7 +125,7 @@ export async function POST(request: NextRequest) {
       target.targetType,
       target.targetId
     );
-    const check = authorizeDecisionToolCall({
+    const check = authorizeAdviserScope({
       actorType: auth.actorType,
       builderId: auth.dbUserId,
       vaultUnlocked: vault.unlocked,

@@ -317,12 +317,12 @@ export const MIND_MAP_NODES: MindMapNode[] = [
   },
   {
     id: 'decision_chat',
-    label: 'مشاوره فروش یا نگهداری',
-    shortLabel: 'تصمیم فروش/نگهداری',
+    label: 'مشاوره نقدینگی، زمان فروش و تورم',
+    shortLabel: 'مشاوره نقدینگی و تورم',
     domain: 'assets',
     access: 'admin',
-    description: 'گفت‌وگوی تحلیلی با مدل‌های مالی و شواهد بازار برای تصمیم‌گیری درباره فروش فوری یا نگهداری پروژه‌ها و املاک.',
-    models: ['PropertyDecisionProfile', 'PropertyMarketEvidence', 'PropertyDecisionChat'],
+    description: 'تحلیل یکپارچه نیاز نقدی پروژه‌ها، سرعت واقعی فروش، کمبودهای انبارداری و تبدیل نقدینگی مازاد به دارایی واقعی ضدتورم.',
+    models: ['AdviserStrategySettings', 'PropertyDecisionChat', 'WarehouseMaterial', 'ProjectMaterialRequirement'],
     x: 1410,
     y: 890,
   },
@@ -520,6 +520,34 @@ export const MIND_MAP_EDGES: MindMapEdge[] = [
     kind: 'data_flow',
     label: 'برآورد هزینه باقیمانده',
   },
+  {
+    id: 'e-treas-decision',
+    from: 'treasury',
+    to: 'decision_chat',
+    kind: 'data_flow',
+    label: 'نقدینگی، چک و فاکتور',
+  },
+  {
+    id: 'e-sales-decision',
+    from: 'project_sales',
+    to: 'decision_chat',
+    kind: 'data_flow',
+    label: 'سرعت فروش و انتظار',
+  },
+  {
+    id: 'e-bp-decision',
+    from: 'build_process',
+    to: 'decision_chat',
+    kind: 'data_flow',
+    label: 'وضعیت مراحل ساخت',
+  },
+  {
+    id: 'e-rep-decision',
+    from: 'reports',
+    to: 'decision_chat',
+    kind: 'data_flow',
+    label: 'گزارش‌های اخیر کارگاه',
+  },
 
   // Media & Shared Folders
   {
@@ -541,7 +569,7 @@ export const MIND_MAP_EDGES: MindMapEdge[] = [
   { id: 'e-ai-bp', from: 'ai_gateway', to: 'build_process', kind: 'ai_notify', label: 'تحلیل پیشرفت و یادآوری' },
   { id: 'e-ai-chat', from: 'ai_gateway', to: 'island_chat', kind: 'ai_notify', label: 'پاسخ‌گویی هوشمند چت' },
   { id: 'e-ai-dash', from: 'ai_gateway', to: 'dashboard', kind: 'ai_notify', label: 'تحلیل هوشمند هزینه‌ها' },
-  { id: 'e-ai-dec', from: 'ai_gateway', to: 'decision_chat', kind: 'ai_notify', label: 'تحلیل فروش یا نگهداری' },
+  { id: 'e-ai-dec', from: 'ai_gateway', to: 'decision_chat', kind: 'ai_notify', label: 'مشاوره نقدینگی و تورم' },
 ];
 
 export interface NodeConnectionsSummary {

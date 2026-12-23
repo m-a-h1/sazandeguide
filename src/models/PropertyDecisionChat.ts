@@ -66,7 +66,7 @@ const PropertyDecisionChatSchema = new Schema<PropertyDecisionChatDoc>(
     targetType: {
       type: String,
       required: true,
-      enum: ['project', 'property_asset'],
+      enum: ['portfolio', 'project', 'property_asset'],
     },
     targetId: { type: Number, required: true },
     targetTitle: { type: String, default: '', trim: true },
