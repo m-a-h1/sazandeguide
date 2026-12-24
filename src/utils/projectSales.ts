@@ -1732,6 +1732,115 @@ export function computeFloorBasedUnitPrice(
   return Math.round(areaSqm * floorCfg.pricePerSqm);
 }
 
+/**
+ * Computes area (in sqm) represented by a single share.
+ * Prefers the selected unit's areaSqm / shareEquivalent ratio when available.
+ */
+export function resolveAreaPerShare(params: {
+  unit?: Pick<ProjectSaleUnit, 'areaSqm' | 'shareEquivalent'> | null;
+  projectAreaSqm?: number;
+  projectUsefulAreaSqm?: number;
+  totalShares?: number;
+}): number {
+  const { unit, projectAreaSqm, projectUsefulAreaSqm, totalShares } = params;
+  if (
+    unit &&
+    Number.isFinite(unit.areaSqm) &&
+    unit.areaSqm > 0 &&
+    Number.isFinite(unit.shareEquivalent) &&
+    unit.shareEquivalent > 0
+  ) {
+    return unit.areaSqm / unit.shareEquivalent;
+  }
+  const effectiveArea =
+    typeof projectUsefulAreaSqm === 'number' &&
+    Number.isFinite(projectUsefulAreaSqm) &&
+    projectUsefulAreaSqm > 0
+      ? projectUsefulAreaSqm
+      : typeof projectAreaSqm === 'number' &&
+          Number.isFinite(projectAreaSqm) &&
+          projectAreaSqm > 0
+        ? projectAreaSqm
+        : 0;
+  if (
+    effectiveArea > 0 &&
+    typeof totalShares === 'number' &&
+    Number.isFinite(totalShares) &&
+    totalShares > 0
+  ) {
+    return effectiveArea / totalShares;
+  }
+  return 1;
+}
+
+export function computePricePerSqmFromTotal(
+  totalPrice: number,
+  areaSqm: number
+): number {
+  if (
+    !Number.isFinite(totalPrice) ||
+    totalPrice <= 0 ||
+    !Number.isFinite(areaSqm) ||
+    areaSqm <= 0
+  ) {
+    return 0;
+  }
+  return Math.round(totalPrice / areaSqm);
+}
+
+export function computeTotalPriceFromPerSqm(
+  pricePerSqm: number,
+  areaSqm: number
+): number {
+  if (
+    !Number.isFinite(pricePerSqm) ||
+    pricePerSqm <= 0 ||
+    !Number.isFinite(areaSqm) ||
+    areaSqm <= 0
+  ) {
+    return 0;
+  }
+  return Math.round(pricePerSqm * areaSqm);
+}
+
+/**
+ * Computes per-share price and total order price from a per-square-meter rate.
+ * Rounds per-share price first so totalPrice matches backend sharesCount * unitPriceApplied.
+ */
+export function computeShareOrderFromPricePerSqm(params: {
+  pricePerSqm: number;
+  sharesCount: number;
+  areaPerShare: number;
+}): {
+  perSharePrice: number;
+  totalAreaSold: number;
+  totalPrice: number;
+} {
+  const safeRate =
+    Number.isFinite(params.pricePerSqm) && params.pricePerSqm > 0
+      ? params.pricePerSqm
+      : 0;
+  const safeShares =
+    Number.isFinite(params.sharesCount) && params.sharesCount > 0
+      ? params.sharesCount
+      : 0;
+  const safeAreaPerShare =
+    Number.isFinite(params.areaPerShare) && params.areaPerShare > 0
+      ? params.areaPerShare
+      : 1;
+
+  const perSharePrice =
+    safeRate > 0 ? Math.round(safeRate * safeAreaPerShare) : 0;
+  const totalAreaSold = Math.round(safeShares * safeAreaPerShare * 100) / 100;
+  const totalPrice = Math.max(0, Math.round(safeShares * perSharePrice));
+
+  return {
+    perSharePrice,
+    totalAreaSold,
+    totalPrice,
+  };
+}
+
 export interface ValidatedBulkUnitItem {
   id: number | null;
   unitCode: string;

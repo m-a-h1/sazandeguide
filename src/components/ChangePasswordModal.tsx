@@ -95,16 +95,16 @@ export function ChangePasswordModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-900/50 p-2.5 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="change-password-modal-title"
     >
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-          <div className="flex items-center gap-2.5">
-            <KeyRound className="h-5 w-5 text-slate-700" />
-            <div>
+      <div className="flex max-h-[calc(100dvh-1.25rem)] sm:max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <KeyRound className="h-5 w-5 shrink-0 text-slate-700" />
+            <div className="min-w-0">
               <h2
                 id="change-password-modal-title"
                 className="text-sm font-bold text-slate-900"
@@ -122,13 +122,13 @@ export function ChangePasswordModal({
             type="button"
             onClick={onClose}
             aria-label="بستن پنجره تغییر رمز عبور"
-            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+            className="shrink-0 rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 p-5">
+        <form onSubmit={handleSubmit} className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-4 p-4 sm:p-5">
           {error && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800">
               {error}

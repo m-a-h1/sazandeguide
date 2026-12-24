@@ -43,10 +43,12 @@ import {
   applyInterestPercent,
   computeAllProjectsSalesOverview,
   computeLatestVersionCostBasis,
+  computePricePerSqmFromTotal,
   computeProjectSalesSummary,
   getLatestPricingVersionForProject,
   getUnitEffectivePrice,
   getUnitSalePrice,
+  resolveAreaPerShare,
   resolveEffectiveProjectSaleConfig,
 } from '../utils/projectSales';
 import { ConfirmModal } from './ConfirmModal';
@@ -1582,8 +1584,28 @@ export function ProjectSalesView() {
                       </span>
                       <span className="text-slate-300">|</span>
                       <span className="text-emerald-900 text-sm font-extrabold">
-                        قیمت فروش هر سهم (با{' '}
+                        قیمت فروش هر متر (با{' '}
                         {formatPercentFa(liveSelectedConfig.interestPercent)} سود):{' '}
+                        {liveSelectedConfig.shareUnitPrice > 0
+                          ? formatCurrencyValue(
+                              computePricePerSqmFromTotal(
+                                applyInterestPercent(
+                                  liveSelectedConfig.shareUnitPrice,
+                                  liveSelectedConfig.interestPercent
+                                ),
+                                resolveAreaPerShare({
+                                  projectAreaSqm: selectedProject.areaSqm,
+                                  projectUsefulAreaSqm: selectedProject.usefulAreaSqm,
+                                  totalShares: liveSelectedConfig.totalShares,
+                                })
+                              ),
+                              selectedProject.currency
+                            )
+                          : 'تنظیم‌نشده'}
+                      </span>
+                      <span className="text-slate-300">|</span>
+                      <span className="text-emerald-800 font-semibold">
+                        هر سهم:{' '}
                         {liveSelectedConfig.shareUnitPrice > 0
                           ? formatCurrencyValue(
                               applyInterestPercent(
@@ -1601,7 +1623,7 @@ export function ProjectSalesView() {
                       </span>
                     </div>
                     <p className="mt-1.5 text-xs text-slate-500">
-                      خریدار می‌تواند هر تعداد سهم (مثلاً ۱ سهم یا ۶۰ سهم) را با نرخ فروش اعلام‌شده خریداری کند.
+                      خریدار می‌تواند هر تعداد سهم (مثلاً ۱ سهم یا ۶۰ سهم) را بر اساس قیمت هر متر خریداری کند و جمع کل به‌صورت خودکار محاسبه می‌شود.
                     </p>
                   </div>
 
@@ -1879,7 +1901,7 @@ export function ProjectSalesView() {
                                         </div>
                                         <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-emerald-900">
                                           <span>
-                                            قیمت فروش (با{' '}
+                                            قیمت کل فروش (با{' '}
                                             {formatPercentFa(
                                               liveSelectedConfig.interestPercent
                                             )}{' '}
@@ -1892,6 +1914,20 @@ export function ProjectSalesView() {
                                             )}
                                           </span>
                                         </div>
+                                        {unit.areaSqm > 0 && (
+                                          <div className="flex items-center justify-between gap-2 text-[10px] text-emerald-700 pt-0.5 border-t border-slate-200/70">
+                                            <span>قیمت فروش هر متر مربع:</span>
+                                            <span className="font-bold">
+                                              {formatCurrencyValue(
+                                                computePricePerSqmFromTotal(
+                                                  unitSalePrice,
+                                                  unit.areaSqm
+                                                ),
+                                                selectedProject.currency
+                                              )}
+                                            </span>
+                                          </div>
+                                        )}
                                       </>
                                     ) : (
                                       <div className="text-xs font-semibold text-slate-500">
@@ -2200,11 +2236,37 @@ export function ProjectSalesView() {
                                         : `خرید ${formatNumberFa(o.sharesCount)} سهم`}
                                   </div>
                                   <div className="text-[11px] text-slate-500">
-                                    {o.saleType === 'unit'
-                                      ? `طبقه ${toPersianDigits(o.floorNumber ?? '-')} · معادل ${formatNumberFa(o.sharesCount)} سهم`
-                                      : o.unitId !== null && o.floorNumber !== null
-                                        ? `طبقه ${toPersianDigits(o.floorNumber)} · نرخ هر سهم: ${formatCurrencyValue(o.unitPriceApplied, selectedProject.currency)}`
-                                        : `نرخ هر سهم: ${formatCurrencyValue(o.unitPriceApplied, selectedProject.currency)}`}
+                                    {(() => {
+                                      const linkedUnit = o.unitId
+                                        ? projectUnits.find((u) => u.id === o.unitId) ?? null
+                                        : null;
+                                      if (o.saleType === 'unit') {
+                                        const perSqm = linkedUnit?.areaSqm
+                                          ? computePricePerSqmFromTotal(
+                                              o.totalAmount,
+                                              linkedUnit.areaSqm
+                                            )
+                                          : 0;
+                                        return perSqm > 0
+                                          ? `طبقه ${toPersianDigits(o.floorNumber ?? '-')} · ${formatNumberFa(linkedUnit!.areaSqm, { maxDecimals: 2 })} متر · متری: ${formatCurrencyValue(perSqm, selectedProject.currency)}`
+                                          : `طبقه ${toPersianDigits(o.floorNumber ?? '-')} · معادل ${formatNumberFa(o.sharesCount)} سهم`;
+                                      }
+                                      const areaPerShare = resolveAreaPerShare({
+                                        unit: linkedUnit,
+                                        projectAreaSqm: selectedProject.areaSqm,
+                                        projectUsefulAreaSqm: selectedProject.usefulAreaSqm,
+                                        totalShares: liveSelectedConfig.totalShares,
+                                      });
+                                      const perSqm = computePricePerSqmFromTotal(
+                                        o.unitPriceApplied,
+                                        areaPerShare
+                                      );
+                                      const base =
+                                        o.unitId !== null && o.floorNumber !== null
+                                          ? `طبقه ${toPersianDigits(o.floorNumber)} · `
+                                          : '';
+                                      return `${base}متری: ${formatCurrencyValue(perSqm, selectedProject.currency)} · هر سهم: ${formatCurrencyValue(o.unitPriceApplied, selectedProject.currency)}`;
+                                    })()}
                                   </div>
                                 </td>
                                 <td className="px-4 py-3">

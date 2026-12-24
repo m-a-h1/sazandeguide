@@ -255,17 +255,17 @@ export function ShareFolderModal({
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/60 p-3"
+      className="fixed inset-0 z-[80] flex items-center justify-center overflow-hidden bg-slate-950/60 p-2.5 sm:p-3"
       role="dialog"
       aria-modal="true"
       aria-labelledby="share-folder-modal-title"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+        className="flex max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
               <Share2 className="h-4 w-4" />
@@ -292,13 +292,13 @@ export function ShareFolderModal({
             type="button"
             onClick={onClose}
             aria-label="بستن"
-            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            className="shrink-0 rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto space-y-5 p-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-5 p-4 sm:p-5">
           <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-3.5 py-2.5 text-xs leading-5 text-sky-900">
             هر تغییری که شما یا کاربران دارای مجوز ویرایش در فایل‌ها و زیرپوشه‌ها
             انجام دهید، به‌صورت زنده و هم‌زمان به منبع اصلی و پنجره‌های باز دیگران

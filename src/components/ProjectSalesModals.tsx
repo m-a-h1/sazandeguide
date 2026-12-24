@@ -37,10 +37,14 @@ import {
   buildEvenPaymentSteps,
   computeFloorBasedUnitPrice,
   computeLatestVersionCostBasis,
+  computePricePerSqmFromTotal,
+  computeShareOrderFromPricePerSqm,
+  computeTotalPriceFromPerSqm,
   generateScaffoldUnitsForProject,
   getUnitEffectivePrice,
   getUnitSalePrice,
   normalizePhoneNumber,
+  resolveAreaPerShare,
 } from '../utils/projectSales';
 import { JalaliDatePicker } from './JalaliDatePicker';
 import { PriceNumberInput } from './PriceNumberInput';
@@ -73,7 +77,7 @@ export function SaleConfigModal({
   onSave,
 }: SaleConfigModalProps) {
   const [totalShares, setTotalShares] = useState('');
-  const [shareUnitPrice, setShareUnitPrice] = useState('');
+  const [sharePricePerSqm, setSharePricePerSqm] = useState('');
   const [interestPercent, setInterestPercent] = useState('0');
   const [followLatestVersion, setFollowLatestVersion] = useState(true);
   const [defaultUnitAreaSqm, setDefaultUnitAreaSqm] = useState('');
@@ -87,6 +91,16 @@ export function SaleConfigModal({
   const parsedTotalSharesNum = parseStrictNumericInput(totalShares) ?? config.totalShares;
   const parsedInterestNum = parseStrictNumericInput(interestPercent) ?? 0;
   const parsedDefaultAreaNum = parseStrictNumericInput(defaultUnitAreaSqm) ?? 100;
+  const shareAreaPerShare = useMemo(
+    () =>
+      resolveAreaPerShare({
+        projectAreaSqm: project.areaSqm,
+        projectUsefulAreaSqm: project.usefulAreaSqm,
+        totalShares:
+          parsedTotalSharesNum > 0 ? parsedTotalSharesNum : config.totalShares,
+      }),
+    [project.areaSqm, project.usefulAreaSqm, parsedTotalSharesNum, config.totalShares]
+  );
 
   const versionCostBasis = useMemo(
     () =>
@@ -106,6 +120,11 @@ export function SaleConfigModal({
       latestVersion,
       config.totalShares
     );
+    const initAreaPerShare = resolveAreaPerShare({
+      projectAreaSqm: project.areaSqm,
+      projectUsefulAreaSqm: project.usefulAreaSqm,
+      totalShares: config.totalShares,
+    });
     setTotalShares(String(config.totalShares));
     const initShareCost =
       initFollow && initVersionCost.costPerShare > 0
@@ -113,7 +132,11 @@ export function SaleConfigModal({
         : config.shareUnitPrice > 0
           ? config.shareUnitPrice
           : initVersionCost.costPerShare;
-    setShareUnitPrice(initShareCost > 0 ? String(initShareCost) : '');
+    const initShareRate =
+      initFollow && initVersionCost.costPerSqm > 0
+        ? initVersionCost.costPerSqm
+        : computePricePerSqmFromTotal(initShareCost, initAreaPerShare);
+    setSharePricePerSqm(initShareRate > 0 ? String(initShareRate) : '');
     setInterestPercent(String(config.interestPercent ?? 0));
     setFollowLatestVersion(initFollow);
     setDefaultUnitAreaSqm(String(config.defaultUnitAreaSqm));
@@ -136,7 +159,7 @@ export function SaleConfigModal({
   const handleApplyVersionToAll = () => {
     if (versionCostBasis.costPerSqm <= 0) return;
     setFollowLatestVersion(true);
-    setShareUnitPrice(String(versionCostBasis.costPerShare));
+    setSharePricePerSqm(String(versionCostBasis.costPerSqm));
     setFloorPrices((prev) =>
       prev.map((fp) => ({
         ...fp,
@@ -146,7 +169,15 @@ export function SaleConfigModal({
     );
   };
 
-  const shareCostNumber = parseStrictNumericInput(shareUnitPrice) ?? 0;
+  const shareRateNumber = parseStrictNumericInput(sharePricePerSqm) ?? 0;
+  const shareCostNumber = computeTotalPriceFromPerSqm(
+    shareRateNumber,
+    shareAreaPerShare
+  );
+  const shareSaleRateAfterInterest = applyInterestPercent(
+    shareRateNumber,
+    parsedInterestNum
+  );
   const shareSalePriceAfterInterest = applyInterestPercent(
     shareCostNumber,
     parsedInterestNum
@@ -171,13 +202,17 @@ export function SaleConfigModal({
       return;
     }
 
-    const parsedSharePrice = shareUnitPrice.trim()
-      ? parseStrictNumericInput(shareUnitPrice)
+    const parsedShareRate = sharePricePerSqm.trim()
+      ? parseStrictNumericInput(sharePricePerSqm)
       : 0;
-    if (parsedSharePrice === null || parsedSharePrice < 0) {
-      setError('قیمت ثابت هر سهم معتبر نیست.');
+    if (parsedShareRate === null || parsedShareRate < 0) {
+      setError('قیمت متری مبنای سهام معتبر نیست.');
       return;
     }
+    const parsedSharePrice = computeTotalPriceFromPerSqm(
+      parsedShareRate,
+      shareAreaPerShare
+    );
 
     const parsedInterest = interestPercent.trim()
       ? parseStrictNumericInput(interestPercent)
@@ -218,13 +253,13 @@ export function SaleConfigModal({
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/50 p-3 sm:p-5"
+      className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-slate-900/50 p-2.5 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="sale-config-modal-title"
     >
-      <div className="flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+      <div className="flex max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4">
           <div>
             <h3
               id="sale-config-modal-title"
@@ -255,8 +290,8 @@ export function SaleConfigModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
-          <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <form onSubmit={handleSubmit} className="flex flex-1 min-h-0 flex-col overflow-hidden">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-5">
             {error && (
               <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
                 {error}
@@ -331,7 +366,7 @@ export function SaleConfigModal({
                     const checked = e.target.checked;
                     setFollowLatestVersion(checked);
                     if (checked && versionCostBasis.costPerSqm > 0) {
-                      setShareUnitPrice(String(versionCostBasis.costPerShare));
+                      setSharePricePerSqm(String(versionCostBasis.costPerSqm));
                       setFloorPrices((prev) =>
                         prev.map((fp) =>
                           fp.isCustomPrice
@@ -343,7 +378,7 @@ export function SaleConfigModal({
                   }}
                   className="h-4 w-4 rounded border-sky-400 text-sky-700"
                 />
-                به‌روزرسانی خودکار قیمت پایه هر سهم و طبقات با ثبت نسخه جدید در صفحه قیمت‌ها
+                به‌روزرسانی خودکار قیمت متری سهام و طبقات با ثبت نسخه جدید در صفحه قیمت‌ها
               </label>
             </div>
 
@@ -370,8 +405,8 @@ export function SaleConfigModal({
                         latestVersion,
                         nextNum
                       );
-                      if (nextBasis.costPerShare > 0) {
-                        setShareUnitPrice(String(nextBasis.costPerShare));
+                      if (nextBasis.costPerSqm > 0) {
+                        setSharePricePerSqm(String(nextBasis.costPerSqm));
                       }
                     }
                   }}
@@ -409,32 +444,41 @@ export function SaleConfigModal({
                   htmlFor="cfg-share-price"
                   className="block text-xs font-semibold text-slate-700"
                 >
-                  قیمت تمام‌شده هر سهم ({project.currency})
+                  قیمت تمام‌شده هر متر سهام ({project.currency})
                 </label>
                 <PriceNumberInput
                   id="cfg-share-price"
                   placeholder={
-                    versionCostBasis.costPerShare > 0
-                      ? String(versionCostBasis.costPerShare)
+                    versionCostBasis.costPerSqm > 0
+                      ? String(versionCostBasis.costPerSqm)
                       : '80000000'
                   }
-                  value={shareUnitPrice}
+                  value={sharePricePerSqm}
                   onChange={(val) => {
-                    setShareUnitPrice(val);
+                    setSharePricePerSqm(val);
                     const parsed = val.trim() ? parseStrictNumericInput(val) : 0;
                     if (
-                      versionCostBasis.costPerShare > 0 &&
-                      parsed !== versionCostBasis.costPerShare
+                      versionCostBasis.costPerSqm > 0 &&
+                      parsed !== versionCostBasis.costPerSqm
                     ) {
                       setFollowLatestVersion(false);
                     }
                   }}
                   currency={project.currency}
                 />
-                {shareCostNumber > 0 && (
-                  <div className="mt-1 text-[11px] font-semibold text-emerald-800 tabular-nums">
-                    فروش با {formatPercentFa(parsedInterestNum)} سود:{' '}
-                    {formatCurrencyValue(shareSalePriceAfterInterest, project.currency)}
+                {shareRateNumber > 0 && (
+                  <div className="mt-1 space-y-0.5 text-[11px] tabular-nums">
+                    <div className="text-slate-600">
+                      معادل هر سهم ({formatNumberFa(shareAreaPerShare, { maxDecimals: 2 })} متر):{' '}
+                      <strong className="text-slate-800">
+                        {formatCurrencyValue(shareCostNumber, project.currency)}
+                      </strong>
+                    </div>
+                    <div className="font-semibold text-emerald-800">
+                      فروش هر متر با {formatPercentFa(parsedInterestNum)} سود:{' '}
+                      {formatCurrencyValue(shareSaleRateAfterInterest, project.currency)}{' '}
+                      (هر سهم: {formatCurrencyValue(shareSalePriceAfterInterest, project.currency)})
+                    </div>
                   </div>
                 )}
               </div>
@@ -690,7 +734,7 @@ export function SaleUnitModal({
   const [floorNumber, setFloorNumber] = useState('1');
   const [areaSqm, setAreaSqm] = useState('100');
   const [shareEquivalent, setShareEquivalent] = useState('100');
-  const [fixedPrice, setFixedPrice] = useState('');
+  const [pricePerSqm, setPricePerSqm] = useState('');
   const [autoPriceFromVersion, setAutoPriceFromVersion] = useState(true);
   const [status, setStatus] = useState<'available' | 'reserved'>('available');
   const [notes, setNotes] = useState('');
@@ -707,7 +751,11 @@ export function SaleUnitModal({
       setAreaSqm(String(initialUnit.areaSqm));
       setShareEquivalent(String(initialUnit.shareEquivalent));
       const effectiveCost = getUnitEffectivePrice(initialUnit, config);
-      setFixedPrice(effectiveCost > 0 ? String(effectiveCost) : '');
+      const derivedRate = computePricePerSqmFromTotal(
+        effectiveCost,
+        initialUnit.areaSqm
+      );
+      setPricePerSqm(derivedRate > 0 ? String(derivedRate) : '');
       setAutoPriceFromVersion(
         initialUnit.autoPriceFromVersion !== undefined
           ? initialUnit.autoPriceFromVersion
@@ -725,9 +773,7 @@ export function SaleUnitModal({
       setShareEquivalent(String(Math.round(defArea)));
       const floorRate =
         config.floorPrices.find((f) => f.floorNumber === 1)?.pricePerSqm ?? 0;
-      setFixedPrice(
-        floorRate > 0 ? String(Math.round(defArea * floorRate)) : ''
-      );
+      setPricePerSqm(floorRate > 0 ? String(floorRate) : '');
       setAutoPriceFromVersion(true);
       setStatus('available');
       setNotes('');
@@ -738,14 +784,21 @@ export function SaleUnitModal({
 
   if (!open) return null;
 
-  const suggestFloorPrice = (nextFloor: number, nextArea: number) => {
-    const computed = computeFloorBasedUnitPrice(nextArea, nextFloor, config);
-    if (computed > 0) {
-      setFixedPrice(String(computed));
+  const suggestFloorPrice = (nextFloor: number) => {
+    const floorRate =
+      config.floorPrices.find((f) => f.floorNumber === nextFloor)?.pricePerSqm ?? 0;
+    if (floorRate > 0) {
+      setPricePerSqm(String(floorRate));
     }
   };
 
-  const costPriceNum = parseStrictNumericInput(fixedPrice) ?? 0;
+  const areaNum = parseStrictNumericInput(areaSqm) ?? 0;
+  const pricePerSqmNum = parseStrictNumericInput(pricePerSqm) ?? 0;
+  const costPriceNum = computeTotalPriceFromPerSqm(pricePerSqmNum, areaNum);
+  const salePricePerSqmAfterInterest = applyInterestPercent(
+    pricePerSqmNum,
+    config.interestPercent ?? 0
+  );
   const salePriceAfterInterest = applyInterestPercent(
     costPriceNum,
     config.interestPercent ?? 0
@@ -757,8 +810,8 @@ export function SaleUnitModal({
     const parsedFloor = parseStrictNumericInput(floorNumber);
     const parsedArea = parseStrictNumericInput(areaSqm);
     const parsedShares = parseStrictNumericInput(shareEquivalent);
-    const parsedPrice = fixedPrice.trim()
-      ? parseStrictNumericInput(fixedPrice)
+    const parsedRate = pricePerSqm.trim()
+      ? parseStrictNumericInput(pricePerSqm)
       : 0;
 
     if (!title.trim() || title.trim().length < 2) {
@@ -781,10 +834,11 @@ export function SaleUnitModal({
       setError('معادل سهام واحد باید عدد صحیح مثبت باشد.');
       return;
     }
-    if (parsedPrice === null || parsedPrice < 0) {
-      setError('قیمت واحد معتبر نیست.');
+    if (parsedRate === null || parsedRate < 0) {
+      setError('قیمت هر متر مربع معتبر نیست.');
       return;
     }
+    const computedTotalPrice = computeTotalPriceFromPerSqm(parsedRate, parsedArea);
 
     setSaving(true);
     const err = await onSave(
@@ -795,7 +849,7 @@ export function SaleUnitModal({
         floorNumber: parsedFloor,
         areaSqm: parsedArea,
         shareEquivalent: parsedShares,
-        fixedPrice: parsedPrice,
+        fixedPrice: computedTotalPrice,
         autoPriceFromVersion,
         status,
         notes: notes.trim(),
@@ -812,13 +866,13 @@ export function SaleUnitModal({
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/50 p-3 sm:p-5"
+      className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-slate-900/50 p-2.5 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="sale-unit-modal-title"
     >
-      <div className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+      <div className="flex max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4">
           <h3
             id="sale-unit-modal-title"
             className="text-base font-bold text-slate-900"
@@ -835,8 +889,8 @@ export function SaleUnitModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
-          <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="flex flex-1 min-h-0 flex-col overflow-hidden">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4">
             {error && (
               <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
                 {error}
@@ -876,9 +930,8 @@ export function SaleUnitModal({
                   onChange={(e) => {
                     setFloorNumber(e.target.value);
                     const f = parseStrictNumericInput(e.target.value);
-                    const a = parseStrictNumericInput(areaSqm);
-                    if (autoSyncFromArea && f && a && a > 0) {
-                      suggestFloorPrice(f, a);
+                    if (autoSyncFromArea && f && f >= 1) {
+                      suggestFloorPrice(f);
                     }
                   }}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums focus:border-sky-700 focus:outline-none"
@@ -905,7 +958,7 @@ export function SaleUnitModal({
                     if (autoSyncFromArea && a && a > 0) {
                       setShareEquivalent(String(Math.max(1, Math.round(a))));
                       const f = parseStrictNumericInput(floorNumber);
-                      if (f) suggestFloorPrice(f, a);
+                      if (f && autoPriceFromVersion) suggestFloorPrice(f);
                     }
                   }}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums focus:border-sky-700 focus:outline-none"
@@ -971,13 +1024,12 @@ export function SaleUnitModal({
                     setAutoPriceFromVersion(checked);
                     if (checked) {
                       const f = parseStrictNumericInput(floorNumber);
-                      const a = parseStrictNumericInput(areaSqm);
-                      if (f && a && a > 0) suggestFloorPrice(f, a);
+                      if (f && f >= 1) suggestFloorPrice(f);
                     }
                   }}
                   className="h-4 w-4 rounded border-slate-300 text-sky-700"
                 />
-                تبعیت خودکار قیمت واحد از نرخ طبقه / آخرین نسخه
+                تبعیت خودکار قیمت متری واحد از نرخ طبقه / آخرین نسخه
               </label>
             </div>
 
@@ -986,34 +1038,40 @@ export function SaleUnitModal({
                 htmlFor="unit-price"
                 className="block text-xs font-semibold text-slate-700"
               >
-                قیمت تمام‌شده پایه واحد ({project.currency})
+                قیمت تمام‌شده هر متر مربع ({project.currency})
               </label>
               <PriceNumberInput
                 id="unit-price"
-                value={fixedPrice}
+                value={pricePerSqm}
                 onChange={(val) => {
-                  setFixedPrice(val);
+                  setPricePerSqm(val);
                   setAutoPriceFromVersion(false);
                 }}
                 currency={project.currency}
               />
-              {costPriceNum > 0 && (
-                <div className="mt-2 grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs tabular-nums">
+              {pricePerSqmNum > 0 && areaNum > 0 && (
+                <div className="mt-2 grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs tabular-nums sm:grid-cols-2">
                   <div>
                     <span className="block text-[11px] text-slate-500">
-                      بهای تمام‌شده (بدون سود):
+                      قیمت کل تمام‌شده ({formatNumberFa(areaNum, { maxDecimals: 2 })} متر):
                     </span>
-                    <strong className="text-slate-800">
+                    <strong className="text-slate-900">
                       {formatCurrencyValue(costPriceNum, project.currency)}
                     </strong>
+                    <span className="mt-0.5 block text-[10px] text-slate-500">
+                      متری تمام‌شده: {formatCurrencyValue(pricePerSqmNum, project.currency)}
+                    </span>
                   </div>
                   <div>
                     <span className="block text-[11px] text-emerald-700">
-                      قیمت فروش با {formatPercentFa(config.interestPercent ?? 0)} سود:
+                      قیمت کل فروش با {formatPercentFa(config.interestPercent ?? 0)} سود:
                     </span>
                     <strong className="text-emerald-800">
                       {formatCurrencyValue(salePriceAfterInterest, project.currency)}
                     </strong>
+                    <span className="mt-0.5 block text-[10px] text-emerald-700">
+                      متری فروش: {formatCurrencyValue(salePricePerSqmAfterInterest, project.currency)}
+                    </span>
                   </div>
                 </div>
               )}
@@ -1099,7 +1157,7 @@ export function CreateSaleOrderModal({
   const [sharesCount, setSharesCount] = useState('1');
   const [selectedWholeUnitId, setSelectedWholeUnitId] = useState<string>('');
   const [selectedShareUnitId, setSelectedShareUnitId] = useState<string>('');
-  const [customUnitPrice, setCustomUnitPrice] = useState('');
+  const [customPricePerSqm, setCustomPricePerSqm] = useState('');
   const [paidAmount, setPaidAmount] = useState('');
   const [paymentStatus, setPaymentStatus] = useState<ProjectSalePaymentStatus>('paid');
   const [draftPaymentSteps, setDraftPaymentSteps] = useState<DraftPaymentStepRow[]>([]);
@@ -1284,7 +1342,7 @@ export function CreateSaleOrderModal({
     setBuyerBirthdayJalali('');
     setBuyerNationalId('');
     setBuyerAddress('');
-    setCustomUnitPrice('');
+    setCustomPricePerSqm('');
     setPaidAmount('');
     setPaymentStatus('paid');
     setDraftPaymentSteps([]);
@@ -1321,40 +1379,102 @@ export function CreateSaleOrderModal({
   const interestPct = config.interestPercent ?? 0;
   const shareCostUnitPrice = config.shareUnitPrice;
   const shareSaleUnitPrice = applyInterestPercent(shareCostUnitPrice, interestPct);
+  const shareAreaPerShare = useMemo(
+    () =>
+      resolveAreaPerShare({
+        unit: activeShareUnit,
+        projectAreaSqm: summary.projectAreaSqm,
+        projectUsefulAreaSqm: summary.projectUsefulAreaSqm,
+        totalShares: config.totalShares,
+      }),
+    [
+      activeShareUnit,
+      summary.projectAreaSqm,
+      summary.projectUsefulAreaSqm,
+      config.totalShares,
+    ]
+  );
+  const shareCostPricePerSqm = computePricePerSqmFromTotal(
+    shareCostUnitPrice,
+    shareAreaPerShare
+  );
+  const shareSalePricePerSqm = computePricePerSqmFromTotal(
+    shareSaleUnitPrice,
+    shareAreaPerShare
+  );
+
   const activeUnitCostPrice = activeUnit
     ? getUnitEffectivePrice(activeUnit, config)
     : 0;
   const activeUnitSalePrice = activeUnit
     ? getUnitSalePrice(activeUnit, config)
     : 0;
+  const activeUnitCostPricePerSqm = activeUnit
+    ? computePricePerSqmFromTotal(activeUnitCostPrice, activeUnit.areaSqm)
+    : 0;
+  const activeUnitSalePricePerSqm = activeUnit
+    ? computePricePerSqmFromTotal(activeUnitSalePrice, activeUnit.areaSqm)
+    : 0;
+
+  const sharesCountNum = parseStrictNumericInput(sharesCount) ?? 0;
+  const hasCustomPricePerSqm = customPricePerSqm.trim().length > 0;
+  const parsedCustomPricePerSqm = hasCustomPricePerSqm
+    ? (parseStrictNumericInput(customPricePerSqm) ?? 0)
+    : null;
+
+  const shareOrderCalc = useMemo(() => {
+    if (parsedCustomPricePerSqm !== null) {
+      return computeShareOrderFromPricePerSqm({
+        pricePerSqm: parsedCustomPricePerSqm,
+        sharesCount: sharesCountNum,
+        areaPerShare: shareAreaPerShare,
+      });
+    }
+    return {
+      perSharePrice: shareSaleUnitPrice,
+      totalAreaSold: Math.round(sharesCountNum * shareAreaPerShare * 100) / 100,
+      totalPrice: Math.max(0, Math.round(sharesCountNum * shareSaleUnitPrice)),
+    };
+  }, [
+    parsedCustomPricePerSqm,
+    sharesCountNum,
+    shareAreaPerShare,
+    shareSaleUnitPrice,
+  ]);
+
+  const effectiveUnitPricePerSqm =
+    parsedCustomPricePerSqm !== null
+      ? parsedCustomPricePerSqm
+      : activeUnitSalePricePerSqm;
+  const effectiveSharePricePerSqm =
+    parsedCustomPricePerSqm !== null
+      ? parsedCustomPricePerSqm
+      : shareSalePricePerSqm;
 
   const baseCostEquivalentTotal = useMemo(() => {
     if (saleType === 'share') {
-      const count = parseStrictNumericInput(sharesCount) ?? 0;
-      return Math.max(0, Math.round(count * shareCostUnitPrice));
+      return Math.max(0, Math.round(sharesCountNum * shareCostUnitPrice));
     }
     return Math.max(0, Math.round(activeUnitCostPrice));
-  }, [saleType, sharesCount, shareCostUnitPrice, activeUnitCostPrice]);
+  }, [saleType, sharesCountNum, shareCostUnitPrice, activeUnitCostPrice]);
 
   const calculatedTotalAmount = useMemo(() => {
     if (saleType === 'share') {
-      const count = parseStrictNumericInput(sharesCount) ?? 0;
-      const unitRate = customUnitPrice.trim()
-        ? (parseStrictNumericInput(customUnitPrice) ?? 0)
-        : shareSaleUnitPrice;
-      return Math.max(0, Math.round(count * unitRate));
+      return shareOrderCalc.totalPrice;
     }
     if (!activeUnit) return 0;
-    const uPrice = customUnitPrice.trim()
-      ? (parseStrictNumericInput(customUnitPrice) ?? 0)
-      : activeUnitSalePrice;
-    return Math.max(0, Math.round(uPrice));
+    if (parsedCustomPricePerSqm !== null) {
+      return computeTotalPriceFromPerSqm(
+        parsedCustomPricePerSqm,
+        activeUnit.areaSqm
+      );
+    }
+    return Math.max(0, Math.round(activeUnitSalePrice));
   }, [
     saleType,
-    sharesCount,
-    customUnitPrice,
-    shareSaleUnitPrice,
+    shareOrderCalc.totalPrice,
     activeUnit,
+    parsedCustomPricePerSqm,
     activeUnitSalePrice,
   ]);
 
@@ -1490,13 +1610,18 @@ export function CreateSaleOrderModal({
         return;
       }
       payload.sharesCount = count;
-      if (customUnitPrice.trim()) {
-        const p = parseStrictNumericInput(customUnitPrice);
-        if (p === null || p < 0) {
-          setError('قیمت هر سهم معتبر نیست.');
+      if (customPricePerSqm.trim()) {
+        const rate = parseStrictNumericInput(customPricePerSqm);
+        if (rate === null || rate < 0) {
+          setError('قیمت هر متر مربع معتبر نیست.');
           return;
         }
-        payload.unitPriceApplied = p;
+        const computed = computeShareOrderFromPricePerSqm({
+          pricePerSqm: rate,
+          sharesCount: count,
+          areaPerShare: shareAreaPerShare,
+        });
+        payload.unitPriceApplied = computed.perSharePrice;
       } else {
         payload.unitPriceApplied = shareSaleUnitPrice;
       }
@@ -1506,13 +1631,16 @@ export function CreateSaleOrderModal({
         return;
       }
       payload.unitId = activeUnit.id;
-      if (customUnitPrice.trim()) {
-        const p = parseStrictNumericInput(customUnitPrice);
-        if (p === null || p < 0) {
-          setError('قیمت واحد معتبر نیست.');
+      if (customPricePerSqm.trim()) {
+        const rate = parseStrictNumericInput(customPricePerSqm);
+        if (rate === null || rate < 0) {
+          setError('قیمت هر متر مربع معتبر نیست.');
           return;
         }
-        payload.unitPriceApplied = p;
+        payload.unitPriceApplied = computeTotalPriceFromPerSqm(
+          rate,
+          activeUnit.areaSqm
+        );
       } else {
         payload.unitPriceApplied = activeUnitSalePrice;
       }
@@ -1538,17 +1666,17 @@ export function CreateSaleOrderModal({
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/50 p-3 sm:p-5"
+      className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-slate-900/50 p-2.5 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="create-order-modal-title"
     >
       <div
-        className={`flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl ${
+        className={`flex max-h-[calc(100dvh-1.25rem)] sm:max-h-[92dvh] w-full flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl ${
           paymentStatus === 'partial' ? 'max-w-3xl' : 'max-w-2xl'
         }`}
       >
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4">
           <div>
             <h3
               id="create-order-modal-title"
@@ -1571,8 +1699,8 @@ export function CreateSaleOrderModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
-          <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <form onSubmit={handleSubmit} className="flex flex-1 min-h-0 flex-col overflow-hidden">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-5">
             {error && (
               <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
                 {error}
@@ -1589,7 +1717,7 @@ export function CreateSaleOrderModal({
                   type="button"
                   onClick={() => {
                     setSaleType('share');
-                    setCustomUnitPrice('');
+                    setCustomPricePerSqm('');
                   }}
                   className={`rounded-lg border px-3 py-2.5 text-xs font-semibold text-right transition-colors ${
                     saleType === 'share'
@@ -1597,13 +1725,13 @@ export function CreateSaleOrderModal({
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                   }`}
                 >
-                  <div>فروش سهمی (نرخ ثابت هر سهم)</div>
+                  <div>فروش سهمی (محاسبه از قیمت متری)</div>
                   <div className="mt-0.5 text-[11px] font-normal text-slate-600 tabular-nums">
-                    تمام‌شده: {formatCurrencyValue(shareCostUnitPrice, project.currency)}
+                    متری تمام‌شده: {formatCurrencyValue(shareCostPricePerSqm, project.currency)}
                     <span className="mx-1">·</span>
                     <strong className="text-emerald-800">
                       با {formatPercentFa(interestPct)} سود:{' '}
-                      {formatCurrencyValue(shareSaleUnitPrice, project.currency)}
+                      {formatCurrencyValue(shareSalePricePerSqm, project.currency)}
                     </strong>
                   </div>
                 </button>
@@ -1611,7 +1739,7 @@ export function CreateSaleOrderModal({
                   type="button"
                   onClick={() => {
                     setSaleType('unit');
-                    setCustomUnitPrice('');
+                    setCustomPricePerSqm('');
                   }}
                   className={`rounded-lg border px-3 py-2.5 text-xs font-semibold text-right transition-colors ${
                     saleType === 'unit'
@@ -1906,17 +2034,22 @@ export function CreateSaleOrderModal({
                       htmlFor="order-share-price-override"
                       className="block text-xs font-semibold text-slate-700"
                     >
-                      نرخ فروش هر سهم با {formatPercentFa(interestPct)} سود ({project.currency})
+                      قیمت فروش هر متر مربع با {formatPercentFa(interestPct)} سود ({project.currency})
                     </label>
                     <PriceNumberInput
                       id="order-share-price-override"
-                      placeholder={String(shareSaleUnitPrice)}
-                      value={customUnitPrice}
-                      onChange={setCustomUnitPrice}
+                      placeholder={String(shareSalePricePerSqm)}
+                      value={customPricePerSqm}
+                      onChange={setCustomPricePerSqm}
                       currency={project.currency}
                     />
                     <span className="mt-1 block text-[11px] text-slate-500 tabular-nums">
-                      تمام‌شده: {formatCurrencyValue(shareCostUnitPrice, project.currency)}
+                      متری تمام‌شده: {formatCurrencyValue(shareCostPricePerSqm, project.currency)}
+                      <span className="mx-1">·</span>
+                      هر سهم ({formatNumberFa(shareAreaPerShare, { maxDecimals: 2 })} متر):{' '}
+                      <strong className="text-slate-700">
+                        {formatCurrencyValue(shareOrderCalc.perSharePrice, project.currency)}
+                      </strong>
                     </span>
                   </div>
                 </div>
@@ -1935,7 +2068,7 @@ export function CreateSaleOrderModal({
                     value={selectedWholeUnitId}
                     onChange={(e) => {
                       setSelectedWholeUnitId(e.target.value);
-                      setCustomUnitPrice('');
+                      setCustomPricePerSqm('');
                     }}
                     className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-900 focus:border-sky-700 focus:outline-none"
                   >
@@ -1963,18 +2096,20 @@ export function CreateSaleOrderModal({
                     htmlFor="order-unit-price-override"
                     className="block text-xs font-semibold text-slate-700"
                   >
-                    قیمت فروش واحد با {formatPercentFa(interestPct)} سود ({project.currency})
+                    قیمت فروش هر متر مربع با {formatPercentFa(interestPct)} سود ({project.currency})
                   </label>
                   <PriceNumberInput
                     id="order-unit-price-override"
-                    placeholder={String(activeUnitSalePrice)}
-                    value={customUnitPrice}
-                    onChange={setCustomUnitPrice}
+                    placeholder={String(activeUnitSalePricePerSqm)}
+                    value={customPricePerSqm}
+                    onChange={setCustomPricePerSqm}
                     currency={project.currency}
                   />
                   {activeUnit && (
                     <span className="mt-1 block text-[11px] text-slate-500 tabular-nums">
-                      تمام‌شده واحد: {formatCurrencyValue(activeUnitCostPrice, project.currency)}
+                      متراژ: {formatNumberFa(activeUnit.areaSqm, { maxDecimals: 2 })} متر
+                      <span className="mx-1">·</span>
+                      متری تمام‌شده: {formatCurrencyValue(activeUnitCostPricePerSqm, project.currency)}
                     </span>
                   )}
                 </div>
@@ -1982,22 +2117,33 @@ export function CreateSaleOrderModal({
             )}
 
             {/* Total preview + payment */}
-            <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3.5 grid grid-cols-1 gap-2 sm:grid-cols-2 items-center tabular-nums">
-              <div>
-                <span className="block text-[11px] text-slate-600">
-                  بهای تمام‌شده پایه (بدون سود):
-                </span>
-                <span className="text-sm font-bold text-slate-800">
-                  {formatCurrencyValue(baseCostEquivalentTotal, project.currency)}
-                </span>
+            <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3.5 space-y-2 tabular-nums">
+              <div className="text-[11px] text-sky-900/90">
+                {saleType === 'share'
+                  ? `محاسبه خودکار: ${formatNumberFa(sharesCountNum)} سهم (${formatNumberFa(shareOrderCalc.totalAreaSold, { maxDecimals: 2 })} متر) × ${formatCurrencyValue(effectiveSharePricePerSqm, project.currency)} در هر متر`
+                  : activeUnit
+                    ? `محاسبه خودکار: ${formatNumberFa(activeUnit.areaSqm, { maxDecimals: 2 })} متر × ${formatCurrencyValue(effectiveUnitPricePerSqm, project.currency)} در هر متر`
+                    : 'واحدی انتخاب نشده است'}
               </div>
-              <div className="sm:text-left">
-                <span className="block text-[11px] font-semibold text-sky-900">
-                  جمع مبلغ قرارداد فروش (با {formatPercentFa(interestPct)} سود):
-                </span>
-                <span className="text-base font-extrabold text-emerald-800">
-                  {formatCurrencyValue(calculatedTotalAmount, project.currency)}
-                </span>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 items-center">
+                <div>
+                  <span className="block text-[11px] text-slate-600">
+                    بهای تمام‌شده پایه (بدون سود):
+                  </span>
+                  <span className="text-sm font-bold text-slate-800">
+                    {formatCurrencyValue(baseCostEquivalentTotal, project.currency)}
+                  </span>
+                </div>
+                <div className="sm:text-left">
+                  <span className="block text-[11px] font-semibold text-sky-900">
+                    {saleType === 'share'
+                      ? `جمع مبلغ قرارداد فروش سهام (با ${formatPercentFa(interestPct)} سود):`
+                      : `قیمت کل خانه / واحد (با ${formatPercentFa(interestPct)} سود):`}
+                  </span>
+                  <span className="text-base font-extrabold text-emerald-800">
+                    {formatCurrencyValue(calculatedTotalAmount, project.currency)}
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -2326,13 +2472,13 @@ export function WaitlistModal({
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/50 p-3 sm:p-5"
+      className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-slate-900/50 p-2.5 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="waitlist-modal-title"
     >
-      <div className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+      <div className="flex max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4">
           <h3
             id="waitlist-modal-title"
             className="text-base font-bold text-slate-900"
@@ -2349,8 +2495,8 @@ export function WaitlistModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
-          <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="flex flex-1 min-h-0 flex-col overflow-hidden">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4">
             {error && (
               <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
                 {error}
@@ -2751,13 +2897,13 @@ export function BuyerAccountModal({
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/50 p-3 sm:p-5"
+      className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-slate-900/50 p-2.5 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="buyer-account-modal-title"
     >
-      <div className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+      <div className="flex max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4">
           <h3
             id="buyer-account-modal-title"
             className="text-base font-bold text-slate-900"
@@ -2774,8 +2920,8 @@ export function BuyerAccountModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
-          <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="flex flex-1 min-h-0 flex-col overflow-hidden">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4">
             {error && (
               <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
                 {error}
@@ -3050,17 +3196,17 @@ export function OrderPaymentModal({
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/50 p-3 sm:p-5"
+      className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-slate-900/50 p-2.5 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="order-payment-modal-title"
     >
       <div
-        className={`flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl ${
+        className={`flex max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] w-full flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl ${
           useStepsMode ? 'max-w-3xl' : 'max-w-md'
         }`}
       >
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4">
           <div>
             <h3
               id="order-payment-modal-title"
@@ -3085,8 +3231,8 @@ export function OrderPaymentModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
-          <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="flex flex-1 min-h-0 flex-col overflow-hidden">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4">
             {error && (
               <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
                 {error}
@@ -3219,7 +3365,8 @@ interface BulkUnitDraftRow {
   floorNumber: string;
   areaSqm: string;
   shareEquivalent: string;
-  fixedPrice: string;
+  pricePerSqm: string;
+  originalFixedPrice: number;
   autoPriceFromVersion: boolean;
   status: 'available' | 'reserved' | 'sold';
   notes: string;
@@ -3270,24 +3417,32 @@ export function BulkUnitsSetupModal({
         builderId,
       });
       setRows(
-        scaffold.map((u, idx) => ({
-          localKey: `new-${idx}`,
-          id: null,
-          unitCode: u.unitCode,
-          title: u.title,
-          floorNumber: String(u.floorNumber),
-          areaSqm: String(u.areaSqm),
-          shareEquivalent: String(u.shareEquivalent),
-          fixedPrice: u.fixedPrice > 0 ? String(u.fixedPrice) : '',
-          autoPriceFromVersion: true,
-          status: 'available',
-          notes: u.notes,
-        }))
+        scaffold.map((u, idx) => {
+          const floorRate =
+            config.floorPrices.find((f) => f.floorNumber === u.floorNumber)
+              ?.pricePerSqm ??
+            computePricePerSqmFromTotal(u.fixedPrice, u.areaSqm);
+          return {
+            localKey: `new-${idx}`,
+            id: null,
+            unitCode: u.unitCode,
+            title: u.title,
+            floorNumber: String(u.floorNumber),
+            areaSqm: String(u.areaSqm),
+            shareEquivalent: String(u.shareEquivalent),
+            pricePerSqm: floorRate > 0 ? String(floorRate) : '',
+            originalFixedPrice: u.fixedPrice,
+            autoPriceFromVersion: true,
+            status: 'available',
+            notes: u.notes,
+          };
+        })
       );
     } else {
       setRows(
         existingUnits.map((u) => {
           const effCost = getUnitEffectivePrice(u, config);
+          const derivedRate = computePricePerSqmFromTotal(effCost, u.areaSqm);
           return {
             localKey: `unit-${u.id}`,
             id: u.id,
@@ -3296,7 +3451,8 @@ export function BulkUnitsSetupModal({
             floorNumber: String(u.floorNumber),
             areaSqm: String(u.areaSqm),
             shareEquivalent: String(u.shareEquivalent),
-            fixedPrice: effCost > 0 ? String(effCost) : '',
+            pricePerSqm: derivedRate > 0 ? String(derivedRate) : '',
+            originalFixedPrice: effCost,
             autoPriceFromVersion:
               u.autoPriceFromVersion !== undefined
                 ? u.autoPriceFromVersion
@@ -3316,12 +3472,16 @@ export function BulkUnitsSetupModal({
     let totalShares = 0;
     let totalCostValue = 0;
     for (const r of rows) {
-      const a = parseStrictNumericInput(r.areaSqm);
-      if (a && a > 0) totalArea += a;
+      const a = parseStrictNumericInput(r.areaSqm) ?? 0;
+      if (a > 0) totalArea += a;
       const s = parseStrictNumericInput(r.shareEquivalent);
       if (s && s > 0) totalShares += s;
-      const p = parseStrictNumericInput(r.fixedPrice);
-      if (p && p > 0) totalCostValue += p;
+      if (r.status === 'sold') {
+        totalCostValue += r.originalFixedPrice;
+      } else {
+        const rate = parseStrictNumericInput(r.pricePerSqm) ?? 0;
+        totalCostValue += computeTotalPriceFromPerSqm(rate, a);
+      }
     }
     return {
       totalArea: Math.round(totalArea * 100) / 100,
@@ -3344,7 +3504,7 @@ export function BulkUnitsSetupModal({
       if (!current || current.status === 'sold') return prev;
       const updated = { ...current, [field]: value };
 
-      if (field === 'fixedPrice') {
+      if (field === 'pricePerSqm') {
         updated.autoPriceFromVersion = false;
       }
 
@@ -3355,19 +3515,19 @@ export function BulkUnitsSetupModal({
         const parsedFloor = parseStrictNumericInput(
           field === 'floorNumber' ? value : updated.floorNumber
         );
-        if (parsedArea && parsedArea > 0) {
-          if (field === 'areaSqm') {
-            updated.shareEquivalent = String(Math.max(1, Math.round(parsedArea)));
-          }
-          if (parsedFloor && parsedFloor >= 1) {
-            const floorPrice = computeFloorBasedUnitPrice(
-              parsedArea,
-              parsedFloor,
-              config
-            );
-            if (floorPrice > 0) {
-              updated.fixedPrice = String(floorPrice);
-            }
+        if (parsedArea && parsedArea > 0 && field === 'areaSqm') {
+          updated.shareEquivalent = String(Math.max(1, Math.round(parsedArea)));
+        }
+        if (
+          field === 'floorNumber' &&
+          parsedFloor &&
+          parsedFloor >= 1
+        ) {
+          const floorRate =
+            config.floorPrices.find((f) => f.floorNumber === parsedFloor)
+              ?.pricePerSqm ?? 0;
+          if (floorRate > 0) {
+            updated.pricePerSqm = String(floorRate);
           }
         }
       }
@@ -3384,11 +3544,12 @@ export function BulkUnitsSetupModal({
         const a = parseStrictNumericInput(row.areaSqm);
         const f = parseStrictNumericInput(row.floorNumber);
         if (!a || !f) return row;
-        const computed = computeFloorBasedUnitPrice(a, f, config);
+        const floorRate =
+          config.floorPrices.find((fp) => fp.floorNumber === f)?.pricePerSqm ?? 0;
         return {
           ...row,
           shareEquivalent: String(Math.max(1, Math.round(a))),
-          fixedPrice: computed > 0 ? String(computed) : row.fixedPrice,
+          pricePerSqm: floorRate > 0 ? String(floorRate) : row.pricePerSqm,
           autoPriceFromVersion: true,
         };
       })
@@ -3399,7 +3560,8 @@ export function BulkUnitsSetupModal({
     const nextIdx = rows.length + 1;
     const defFloor = Math.min(config.floorPrices.length || 1, Math.max(1, Math.ceil(nextIdx / 2)));
     const defArea = config.defaultUnitAreaSqm || 100;
-    const computed = computeFloorBasedUnitPrice(defArea, defFloor, config);
+    const floorRate =
+      config.floorPrices.find((f) => f.floorNumber === defFloor)?.pricePerSqm ?? 0;
     setRows((prev) => [
       ...prev,
       {
@@ -3410,7 +3572,8 @@ export function BulkUnitsSetupModal({
         floorNumber: String(defFloor),
         areaSqm: String(defArea),
         shareEquivalent: String(Math.max(1, Math.round(defArea))),
-        fixedPrice: computed > 0 ? String(computed) : '',
+        pricePerSqm: floorRate > 0 ? String(floorRate) : '',
+        originalFixedPrice: computeFloorBasedUnitPrice(defArea, defFloor, config),
         autoPriceFromVersion: true,
         status: 'available',
         notes: '',
@@ -3434,8 +3597,8 @@ export function BulkUnitsSetupModal({
       const parsedFloor = parseStrictNumericInput(r.floorNumber);
       const parsedArea = parseStrictNumericInput(r.areaSqm);
       const parsedShares = parseStrictNumericInput(r.shareEquivalent);
-      const parsedPrice = r.fixedPrice.trim()
-        ? parseStrictNumericInput(r.fixedPrice)
+      const parsedRate = r.pricePerSqm.trim()
+        ? parseStrictNumericInput(r.pricePerSqm)
         : 0;
 
       if (title.length < 2) {
@@ -3454,10 +3617,15 @@ export function BulkUnitsSetupModal({
         setError(`ردیف ${toPersianDigits(i + 1)}: معادل سهام باید عدد صحیح مثبت باشد.`);
         return;
       }
-      if (parsedPrice === null || parsedPrice < 0) {
-        setError(`ردیف ${toPersianDigits(i + 1)}: قیمت واحد معتبر نیست.`);
+      if (parsedRate === null || parsedRate < 0) {
+        setError(`ردیف ${toPersianDigits(i + 1)}: قیمت هر متر مربع معتبر نیست.`);
         return;
       }
+
+      const rowFixedPrice =
+        r.status === 'sold'
+          ? r.originalFixedPrice
+          : computeTotalPriceFromPerSqm(parsedRate, parsedArea);
 
       payloadRows.push({
         id: r.id,
@@ -3466,7 +3634,7 @@ export function BulkUnitsSetupModal({
         floorNumber: parsedFloor,
         areaSqm: parsedArea,
         shareEquivalent: parsedShares,
-        fixedPrice: parsedPrice,
+        fixedPrice: rowFixedPrice,
         autoPriceFromVersion: r.autoPriceFromVersion,
         status: r.status,
         notes: r.notes.trim(),
@@ -3496,13 +3664,13 @@ export function BulkUnitsSetupModal({
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/50 p-3 sm:p-5"
+      className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-slate-900/50 p-2.5 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="bulk-units-modal-title"
     >
-      <div className="flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+      <div className="flex max-h-[calc(100dvh-1.25rem)] sm:max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4">
           <div>
             <h3
               id="bulk-units-modal-title"
@@ -3524,7 +3692,7 @@ export function BulkUnitsSetupModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
+        <form onSubmit={handleSubmit} className="flex flex-1 min-h-0 flex-col overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50 px-5 py-2.5 text-xs">
             <label className="flex items-center gap-2 font-medium text-slate-700">
               <input
@@ -3554,7 +3722,7 @@ export function BulkUnitsSetupModal({
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4">
             {error && (
               <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
                 {error}
@@ -3570,15 +3738,19 @@ export function BulkUnitsSetupModal({
                     <th className="px-3 py-2.5">طبقه</th>
                     <th className="px-3 py-2.5">متراژ (متر مربع)</th>
                     <th className="px-3 py-2.5">معادل سهام</th>
-                    <th className="px-3 py-2.5">بهای تمام‌شده ({project.currency})</th>
-                    <th className="px-3 py-2.5">فروش با {formatPercentFa(interestPct)} سود</th>
+                    <th className="px-3 py-2.5">قیمت متری تمام‌شده ({project.currency})</th>
+                    <th className="px-3 py-2.5">قیمت کل واحد (تمام‌شده / فروش)</th>
                     {isInitialCreate && <th className="px-3 py-2.5 text-left">حذف</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 tabular-nums">
                   {rows.map((row, idx) => {
                     const isSold = row.status === 'sold';
-                    const rowCostPrice = parseStrictNumericInput(row.fixedPrice) ?? 0;
+                    const rowArea = parseStrictNumericInput(row.areaSqm) ?? 0;
+                    const rowRate = parseStrictNumericInput(row.pricePerSqm) ?? 0;
+                    const rowCostPrice = isSold
+                      ? row.originalFixedPrice
+                      : computeTotalPriceFromPerSqm(rowRate, rowArea);
                     const rowSalePrice = applyInterestPercent(rowCostPrice, interestPct);
                     return (
                       <tr
@@ -3645,22 +3817,35 @@ export function BulkUnitsSetupModal({
                             dir="ltr"
                             inputMode="numeric"
                             disabled={isSold}
-                            aria-label={`قیمت واحد ${idx + 1}`}
-                            value={formatNumericInputWithCommas(row.fixedPrice)}
+                            aria-label={`قیمت هر متر واحد ${idx + 1}`}
+                            value={formatNumericInputWithCommas(row.pricePerSqm)}
                             onChange={(e) =>
                               updateRowField(
                                 idx,
-                                'fixedPrice',
+                                'pricePerSqm',
                                 formatNumericInputWithCommas(e.target.value)
                               )
                             }
                             className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-right text-xs text-slate-900 tabular-nums disabled:bg-slate-100 disabled:text-slate-500 focus:border-sky-700 focus:outline-none"
                           />
                         </td>
-                        <td className="px-3 py-2 min-w-36 text-xs font-bold text-emerald-800">
-                          {rowSalePrice > 0
-                            ? formatCurrencyValue(rowSalePrice, project.currency)
-                            : '—'}
+                        <td className="px-3 py-2 min-w-44 text-xs">
+                          {rowCostPrice > 0 ? (
+                            <div className="space-y-0.5">
+                              <div className="text-[11px] text-slate-600">
+                                تمام‌شده:{' '}
+                                <span className="font-semibold text-slate-800">
+                                  {formatCurrencyValue(rowCostPrice, project.currency)}
+                                </span>
+                              </div>
+                              <div className="font-bold text-emerald-800">
+                                با {formatPercentFa(interestPct)} سود:{' '}
+                                {formatCurrencyValue(rowSalePrice, project.currency)}
+                              </div>
+                            </div>
+                          ) : (
+                            '—'
+                          )}
                         </td>
                         {isInitialCreate && (
                           <td className="px-3 py-2 text-left">

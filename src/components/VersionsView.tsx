@@ -610,18 +610,20 @@ export function VersionsView({
       {/* Edit Saved Version Metadata Modal */}
       {editingVersion && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-900/50 p-2.5 sm:p-4"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
-            <h3 className="text-base font-bold text-slate-900">
-              ویرایش مشخصات نسخهٔ ذخیره‌شده
-            </h3>
-            <p className="mt-1 text-xs text-slate-500">
-              توجه: ارقام و مبالغ محاسبه‌شدهٔ این نسخه تغییر نخواهند کرد؛ فقط نام، تاریخ و توضیحات آن ویرایش می‌شود.
-            </p>
-            <form onSubmit={handleRequestSaveEdit} className="mt-4 space-y-3">
+          <div className="flex max-h-[calc(100dvh-1.25rem)] sm:max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+            <div className="shrink-0 border-b border-slate-100 px-4 py-3.5 sm:px-6 sm:py-4">
+              <h3 className="text-base font-bold text-slate-900">
+                ویرایش مشخصات نسخهٔ ذخیره‌شده
+              </h3>
+              <p className="mt-1 text-xs text-slate-500">
+                توجه: ارقام و مبالغ محاسبه‌شدهٔ این نسخه تغییر نخواهند کرد؛ فقط نام، تاریخ و توضیحات آن ویرایش می‌شود.
+              </p>
+            </div>
+            <form onSubmit={handleRequestSaveEdit} className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3 p-4 sm:p-6">
               {editError && (
                 <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
                   {editError}

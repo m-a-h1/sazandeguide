@@ -1952,7 +1952,7 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
       {/* Create Folder Modal */}
       {folderModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-950/50 p-2.5 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="create-folder-title"
@@ -1961,7 +1961,7 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
           <form
             onSubmit={handleCreateFolder}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl space-y-4"
+            className="max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xl space-y-4"
           >
             <div className="flex items-center justify-between">
               <h2
@@ -2053,7 +2053,7 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
       {/* Create File In-App Modal (TXT / XLSX) */}
       {createFileModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-950/50 p-2.5 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="create-file-title"
@@ -2062,9 +2062,9 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
           <form
             onSubmit={handleCreateInAppFile}
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl"
+            className="flex max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-3.5">
               <h2
                 id="create-file-title"
                 className="text-sm font-extrabold text-slate-900"
@@ -2081,7 +2081,7 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
               </button>
             </div>
 
-            <div className="flex-1 space-y-4 overflow-y-auto p-5">
+            <div className="flex-1 min-h-0 space-y-4 overflow-y-auto overscroll-contain p-4 sm:p-5">
               {createFileError && (
                 <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
                   {createFileError}
@@ -2272,7 +2272,7 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
       {/* Upload Files Modal */}
       {uploadModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-950/50 p-2.5 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="upload-media-title"
@@ -2281,9 +2281,9 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
           <form
             onSubmit={handleUploadSubmit}
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl"
+            className="flex max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-3.5">
               <h2
                 id="upload-media-title"
                 className="text-sm font-extrabold text-slate-900"
@@ -2300,7 +2300,7 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
               </button>
             </div>
 
-            <div className="flex-1 space-y-4 overflow-y-auto p-5">
+            <div className="flex-1 min-h-0 space-y-4 overflow-y-auto overscroll-contain p-4 sm:p-5">
               {uploadError && (
                 <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
                   {uploadError}
@@ -2428,7 +2428,7 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
       {/* Edit Metadata Modal */}
       {editItem && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-950/50 p-2.5 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="edit-media-title"
@@ -2437,7 +2437,7 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
           <form
             onSubmit={handleSaveEditMetadata}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl space-y-4"
+            className="max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xl space-y-4"
           >
             <div className="flex items-center justify-between">
               <h2
@@ -2527,7 +2527,7 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
       {/* Move to Folder Modal */}
       {moveTargetIds.length > 0 && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-950/50 p-2.5 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="move-media-title"
@@ -2536,7 +2536,7 @@ export function MediaView({ externalUploadNonce = 0 }: MediaViewProps) {
           <form
             onSubmit={handleConfirmMove}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl space-y-4"
+            className="max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xl space-y-4"
           >
             <div className="flex items-center justify-between">
               <h2

@@ -68,18 +68,18 @@ export function ImageLightboxModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-950/80 p-2.5 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="lightbox-title"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 text-white shadow-2xl"
+        className="flex max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 text-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-4 border-b border-slate-800 px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-800 px-3.5 py-3 sm:px-5 sm:py-3.5">
           <div className="min-w-0">
             <h2
               id="lightbox-title"
@@ -122,7 +122,7 @@ export function ImageLightboxModal({
         </div>
 
         {/* Main Image Area */}
-        <div className="relative flex min-h-[340px] flex-1 items-center justify-center bg-slate-950 p-4">
+        <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto overscroll-contain bg-slate-950 p-3 sm:p-4">
           {hasFailed ? (
             <div className="flex flex-col items-center justify-center gap-2 py-12 text-center text-slate-400">
               <ImageOff className="h-10 w-10 text-slate-500" />
@@ -140,7 +140,7 @@ export function ImageLightboxModal({
               onError={() =>
                 setFailedKeys((prev) => ({ ...prev, [current.key]: true }))
               }
-              className="max-h-[62vh] max-w-full rounded-lg object-contain"
+              className="max-h-[58dvh] sm:max-h-[62dvh] max-w-full rounded-lg object-contain"
             />
           )}
 
@@ -167,7 +167,7 @@ export function ImageLightboxModal({
         </div>
 
         {/* Footer & Thumbnails */}
-        <div className="border-t border-slate-800 bg-slate-900 px-5 py-3">
+        <div className="shrink-0 border-t border-slate-800 bg-slate-900 px-3.5 py-2.5 sm:px-5 sm:py-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
             <span className="truncate">{current.fileName}</span>
             {current.size > 0 && (

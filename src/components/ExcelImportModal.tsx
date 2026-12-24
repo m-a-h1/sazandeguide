@@ -255,19 +255,19 @@ export function ExcelImportModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-900/50 p-2.5 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="excel-import-title"
     >
-      <div className="my-6 w-full max-w-4xl rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
-        <div className="flex items-center justify-between border-b border-slate-200 pb-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100 text-slate-800">
+      <div className="flex max-h-[calc(100dvh-1.25rem)] sm:max-h-[calc(100dvh-2rem)] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-800">
               <FileSpreadsheet className="h-5 w-5" />
             </div>
-            <div>
-              <h2 id="excel-import-title" className="text-lg font-bold text-slate-900">
+            <div className="min-w-0">
+              <h2 id="excel-import-title" className="text-base sm:text-lg font-bold text-slate-900">
                 ورود هزینه‌های پایه از فایل اکسل
               </h2>
               <p className="text-xs text-slate-500">
@@ -279,14 +279,15 @@ export function ExcelImportModal({
             type="button"
             onClick={handleClose}
             aria-label="بستن پنجره ورود اکسل"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6">
         {/* Stepper */}
-        <div className="mt-4 flex items-center gap-3 text-xs font-medium text-slate-600">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-slate-600">
           <span className={step === 1 ? 'font-bold text-sky-800' : ''}>
             ۱. بارگذاری فایل
           </span>
@@ -752,6 +753,7 @@ export function ExcelImportModal({
             </div>
           </div>
         )}
+        </div>
       </div>
     </div>
   );

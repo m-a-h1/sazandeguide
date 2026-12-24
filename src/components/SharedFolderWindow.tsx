@@ -1675,13 +1675,13 @@ function SharedFolderWindowItem({
       {/* Create Folder Modal */}
       {folderModalOpen && (
         <div
-          className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/60 p-3"
+          className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-slate-950/60 p-2.5 sm:p-3"
           onClick={() => setFolderModalOpen(false)}
         >
           <form
             onSubmit={handleCreateFolder}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4"
+            className="max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xl space-y-4"
           >
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-900">
@@ -1757,13 +1757,13 @@ function SharedFolderWindowItem({
       {/* Upload Modal */}
       {uploadModalOpen && (
         <div
-          className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/60 p-3"
+          className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-slate-950/60 p-2.5 sm:p-3"
           onClick={() => setUploadModalOpen(false)}
         >
           <form
             onSubmit={handleUploadSubmit}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4"
+            className="max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xl space-y-4"
           >
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-900">
@@ -1837,13 +1837,13 @@ function SharedFolderWindowItem({
       {/* Create In-App File Modal */}
       {createFileModalOpen && (
         <div
-          className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/60 p-3"
+          className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-slate-950/60 p-2.5 sm:p-3"
           onClick={() => setCreateFileModalOpen(false)}
         >
           <form
             onSubmit={handleCreateInAppFile}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4"
+            className="max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xl space-y-4"
           >
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-900">
@@ -1974,13 +1974,13 @@ function SharedFolderWindowItem({
       {/* Edit Metadata Modal */}
       {editItem && (
         <div
-          className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/60 p-3"
+          className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-slate-950/60 p-2.5 sm:p-3"
           onClick={() => setEditItem(null)}
         >
           <form
             onSubmit={handleSaveEdit}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4"
+            className="max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xl space-y-4"
           >
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-900">
@@ -2052,13 +2052,13 @@ function SharedFolderWindowItem({
       {/* Move Modal */}
       {moveTargetIds.length > 0 && (
         <div
-          className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/60 p-3"
+          className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-slate-950/60 p-2.5 sm:p-3"
           onClick={() => setMoveTargetIds([])}
         >
           <form
             onSubmit={handleMoveSubmit}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4"
+            className="max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xl space-y-4"
           >
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-900">

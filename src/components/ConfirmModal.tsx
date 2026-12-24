@@ -39,14 +39,14 @@ export function ConfirmModal({
 
   return (
     <div
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-900/50 p-4"
+      className="fixed inset-0 z-[130] flex items-center justify-center overflow-hidden bg-slate-900/50 p-2.5 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-modal-title"
     >
-      <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex items-center gap-3">
+      <div className="flex max-h-[calc(100dvh-1.25rem)] sm:max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-4 sm:p-6 shadow-xl">
+        <div className="flex shrink-0 items-start justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
             <div
               className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${
                 tone === 'danger'
@@ -67,17 +67,18 @@ export function ConfirmModal({
             type="button"
             onClick={onCancel}
             aria-label="بستن پنجره تأیید"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <p className="mt-3 text-sm leading-6 text-slate-600">{description}</p>
+        <div className="mt-3 flex-1 min-h-0 overflow-y-auto overscroll-contain">
+          <p className="text-sm leading-6 text-slate-600">{description}</p>
+          {children && <div className="mt-4">{children}</div>}
+        </div>
 
-        {children && <div className="mt-4">{children}</div>}
-
-        <div className="mt-6 flex items-center justify-end gap-3">
+        <div className="mt-5 flex shrink-0 flex-wrap items-center justify-end gap-2 sm:gap-3">
           <button
             type="button"
             onClick={onCancel}

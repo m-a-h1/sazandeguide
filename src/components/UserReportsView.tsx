@@ -585,13 +585,15 @@ export function UserReportsView() {
           role="dialog"
           aria-modal="true"
           aria-label="ویرایش گزارش روزانه"
-          className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/45 p-4 sm:p-6 flex items-start sm:items-center justify-center"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-900/45 p-2.5 sm:p-6"
         >
-          <div className="my-auto w-full max-w-lg max-h-[calc(100vh-2rem)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 shadow-xl">
-            <h3 className="text-sm font-bold text-slate-900">
-              ویرایش گزارش روزانه
-            </h3>
-            <form onSubmit={handleSaveEdit} className="mt-4 space-y-3">
+          <div className="flex max-h-[calc(100dvh-1.25rem)] sm:max-h-[calc(100dvh-3rem)] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+            <div className="shrink-0 border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4">
+              <h3 className="text-sm font-bold text-slate-900">
+                ویرایش گزارش روزانه
+              </h3>
+            </div>
+            <form onSubmit={handleSaveEdit} className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3 p-4 sm:p-5">
               <div>
                 <label
                   htmlFor="edit-report-title"

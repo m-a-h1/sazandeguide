@@ -88,14 +88,14 @@ export function ReportPushActivationModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-900/50 p-2.5 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="report-push-modal-title"
     >
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-xl">
+      <div className="flex max-h-[calc(100dvh-1.25rem)] sm:max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4">
           <div className="flex items-center gap-3 min-w-0">
             <div
               className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
@@ -142,7 +142,7 @@ export function ReportPushActivationModal({
         </div>
 
         {/* Body */}
-        <div className="space-y-4 p-5 text-xs leading-6 text-slate-700">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-4 p-4 sm:p-5 text-xs leading-6 text-slate-700">
           {notice && (
             <div
               className={`rounded-lg border px-3.5 py-2.5 text-xs font-medium ${

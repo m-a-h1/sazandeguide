@@ -726,17 +726,17 @@ export function DetailedExpenseModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/50 p-4 sm:p-6 flex items-start sm:items-center justify-center"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-900/50 p-2.5 sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="detailed-expense-modal-title"
     >
-      <div className="my-auto w-full max-w-2xl max-h-[calc(100vh-2rem)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
-        <div className="flex items-center justify-between border-b border-slate-200 pb-4">
-          <div>
+      <div className="flex max-h-[calc(100dvh-1.25rem)] sm:max-h-[calc(100dvh-3rem)] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4">
+          <div className="min-w-0">
             <h2
               id="detailed-expense-modal-title"
-              className="text-lg font-bold text-slate-900"
+              className="text-base sm:text-lg font-bold text-slate-900"
             >
               {initialExpense ? 'ویرایش هزینهٔ جزئی' : 'ثبت هزینهٔ جزئی جدید'}
             </h2>
@@ -748,13 +748,13 @@ export function DetailedExpenseModal({
             type="button"
             onClick={handleCloseWithCleanup}
             aria-label="بستن فرم ثبت هزینه جزئی"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-5 space-y-5">
+        <form onSubmit={handleSubmit} className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-5 p-4 sm:p-6">
           {error && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
               {error}

@@ -231,18 +231,18 @@ export function MediaPreviewModal({
 
   return (
     <div
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-950/75 p-2 sm:p-4"
+      className="fixed inset-0 z-[130] flex items-center justify-center overflow-hidden bg-slate-950/75 p-2 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="media-preview-title"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+        className="flex max-h-[calc(100dvh-1rem)] sm:max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-5">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-3.5 py-3 sm:px-5">
           <div className="min-w-0 flex-1">
             <h2
               id="media-preview-title"
@@ -319,7 +319,7 @@ export function MediaPreviewModal({
         )}
 
         {/* Preview Canvas */}
-        <div className="relative flex min-h-[320px] flex-1 flex-col overflow-auto bg-slate-100/80 p-3 sm:p-5">
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-auto overscroll-contain bg-slate-100/80 p-3 sm:p-5">
           {loadingContent ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 py-16 text-slate-600">
               <Loader2 className="h-7 w-7 animate-spin text-slate-700" />
@@ -356,7 +356,7 @@ export function MediaPreviewModal({
                   src={fileUrl}
                   alt={item.name}
                   onError={() => setImageError(true)}
-                  className="max-h-[64vh] max-w-full rounded-xl border border-slate-200 bg-white object-contain shadow-sm"
+                  className="max-h-[58dvh] sm:max-h-[64dvh] max-w-full rounded-xl border border-slate-200 bg-white object-contain shadow-sm"
                 />
               )}
             </div>
@@ -365,7 +365,7 @@ export function MediaPreviewModal({
               <iframe
                 title={item.name}
                 src={fileUrl}
-                className="h-[62vh] w-full rounded-xl border border-slate-200 bg-white"
+                className="h-[56dvh] sm:h-[62dvh] w-full rounded-xl border border-slate-200 bg-white"
               />
             </div>
           ) : item.fileCategory === 'spreadsheet' ? (

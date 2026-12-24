@@ -19,13 +19,17 @@ import {
   computeFloorBasedUnitPrice,
   computeLatestVersionCostBasis,
   computeOrderPaymentSummaryFromSteps,
+  computePricePerSqmFromTotal,
   computeProjectSalesSummary,
+  computeShareOrderFromPricePerSqm,
+  computeTotalPriceFromPerSqm,
   deriveDefaultProjectSalesPlan,
   generateScaffoldUnitsForProject,
   getLatestPricingVersionForProject,
   getUnitEffectivePrice,
   getUnitSalePrice,
   normalizePhoneNumber,
+  resolveAreaPerShare,
   resolveEffectiveProjectSaleConfig,
   validateBulkUnitsInput,
   validateBuyerInput,
@@ -862,3 +866,69 @@ test('share sales belonging to a house block whole-house sales, enforce per-unit
   );
 });
 
+test('per-square-meter pricing helpers convert cleanly for whole units and shares', () => {
+  // Whole unit conversion
+  assert.equal(computeTotalPriceFromPerSqm(85_000_000, 120), 10_200_000_000);
+  assert.equal(computePricePerSqmFromTotal(10_200_000_000, 120), 85_000_000);
+  assert.equal(computeTotalPriceFromPerSqm(0, 120), 0);
+  assert.equal(computeTotalPriceFromPerSqm(85_000_000, 0), 0);
+  assert.equal(computePricePerSqmFromTotal(10_000_000_000, 0), 0);
+
+  // Fractional area rounds cleanly
+  assert.equal(computeTotalPriceFromPerSqm(100_000_000, 112.5), 11_250_000_000);
+
+  // Area per share resolution: unit ratio preferred, then project ratio, then 1
+  assert.equal(
+    resolveAreaPerShare({
+      unit: { areaSqm: 120, shareEquivalent: 100 },
+      projectUsefulAreaSqm: 1000,
+      totalShares: 500,
+    }),
+    1.2
+  );
+  assert.equal(
+    resolveAreaPerShare({
+      unit: null,
+      projectUsefulAreaSqm: 1000,
+      totalShares: 500,
+    }),
+    2
+  );
+  assert.equal(
+    resolveAreaPerShare({
+      unit: null,
+      projectAreaSqm: 600,
+      totalShares: 600,
+    }),
+    1
+  );
+  assert.equal(resolveAreaPerShare({ unit: null }), 1);
+
+  // Share order pricing stays consistent with backend sharesCount * perSharePrice
+  const order1 = computeShareOrderFromPricePerSqm({
+    pricePerSqm: 80_000_000,
+    sharesCount: 30,
+    areaPerShare: 1,
+  });
+  assert.equal(order1.perSharePrice, 80_000_000);
+  assert.equal(order1.totalAreaSold, 30);
+  assert.equal(order1.totalPrice, 2_400_000_000);
+
+  const order2 = computeShareOrderFromPricePerSqm({
+    pricePerSqm: 100_000_000,
+    sharesCount: 15,
+    areaPerShare: 1.25,
+  });
+  assert.equal(order2.perSharePrice, 125_000_000);
+  assert.equal(order2.totalAreaSold, 18.75);
+  assert.equal(order2.totalPrice, 15 * order2.perSharePrice);
+
+  // Invalid / zero inputs stay safe
+  const zeroOrder = computeShareOrderFromPricePerSqm({
+    pricePerSqm: -5,
+    sharesCount: 10,
+    areaPerShare: 1,
+  });
+  assert.equal(zeroOrder.perSharePrice, 0);
+  assert.equal(zeroOrder.totalPrice, 0);
+});
