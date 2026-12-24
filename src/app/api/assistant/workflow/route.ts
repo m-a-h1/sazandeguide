@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  autoCloseRelatedInboxMessages,
   getProjectWorkflow,
   initializeProjectWorkflow,
   listTemplatesForBuilder,
@@ -528,6 +529,20 @@ export async function PATCH(request: NextRequest) {
         ],
       });
 
+      await autoCloseRelatedInboxMessages({
+        builderId: auth.dbUserId,
+        source: 'workflow_update',
+        projectId,
+        activityKey,
+        updatedFields: ['deleted'],
+        reasonNote:
+          action === 'delete_activity'
+            ? `مرحله «${target.title}» از نقشه حذف شد.`
+            : `مرحله «${target.title}» بازگردانی شد.`,
+        resolvedByName: auth.displayName || auth.username || 'کاربر',
+        resolvedBySource: 'workflow_update',
+      }).catch(() => {});
+
       return NextResponse.json({
         workflow: updated,
         supersededReminders: scheduled.supersededReminders,
@@ -768,6 +783,17 @@ export async function PATCH(request: NextRequest) {
         ],
       });
 
+      await autoCloseRelatedInboxMessages({
+        builderId: auth.dbUserId,
+        source: 'workflow_update',
+        projectId,
+        activityKey,
+        updatedFields: Object.keys(body ?? {}),
+        reasonNote: `وضعیت یا زمان‌بندی مرحله «${act.title}» به‌روزرسانی شد.`,
+        resolvedByName: auth.displayName || auth.username || 'کاربر',
+        resolvedBySource: 'workflow_update',
+      }).catch(() => {});
+
       const reviewResult = await runProjectDailyReview({
         builderId: auth.dbUserId,
         projectId,
@@ -842,6 +868,29 @@ export async function PATCH(request: NextRequest) {
           },
         ],
       });
+      const updatedContextFields = [
+        typeof body?.excavationContractorReservedDateJalali === 'string'
+          ? 'excavationContractorReservedDateJalali'
+          : '',
+        typeof body?.excavationContractorName === 'string'
+          ? 'excavationContractorName'
+          : '',
+        typeof body?.accessConstraintNotes === 'string'
+          ? 'accessConstraintNotes'
+          : '',
+      ].filter(Boolean);
+      if (updatedContextFields.length > 0) {
+        await autoCloseRelatedInboxMessages({
+          builderId: auth.dbUserId,
+          source: 'workflow_update',
+          projectId,
+          updatedFields: updatedContextFields,
+          reasonNote: 'اطلاعات زمینه / رزرو پیمانکار به‌روزرسانی شد.',
+          resolvedByName: auth.displayName || auth.username || 'کاربر',
+          resolvedBySource: 'workflow_update',
+        }).catch(() => {});
+      }
+
       const reviewResult = await runProjectDailyReview({
         builderId: auth.dbUserId,
         projectId,

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Type, type Content, type FunctionDeclaration, type Part, type Schema } from '@google/genai';
 import {
   appendChatMessage,
+  autoCloseRelatedInboxMessages,
   getProjectWorkflow,
   listChatMessages,
   updateProjectWorkflow,
@@ -188,6 +189,8 @@ export async function POST(request: NextRequest) {
     const toolsUsed: Array<{ name: string; label: string; mode: 'read' | 'write' }> = [];
     let progressUpdated = false;
     let resolvedProjectId: number | null = threadProjectId;
+    let matchedActivityKeyForClose: string | null = null;
+    let linkedReportIdForClose: number | null = null;
     let replyText = '';
 
     // Deterministic clarification & progress-update resolution (works with OR without external AI key!)
@@ -219,6 +222,7 @@ export async function POST(request: NextRequest) {
             .lean();
           if (latestUnlinked) {
             linkedReportId = latestUnlinked.id;
+            linkedReportIdForClose = latestUnlinked.id;
             combinedForAnalysis = [
               text,
               latestUnlinked.title,
@@ -300,6 +304,7 @@ export async function POST(request: NextRequest) {
             });
             progressUpdated = true;
             resolvedProjectId = targetProject.id;
+            matchedActivityKeyForClose = analysis.matchedActivityKey;
             toolsUsed.push({
               name: 'chatProgressSync',
               label: 'به‌روزرسانی نقشه از پاسخ کاربر',
@@ -518,11 +523,25 @@ export async function POST(request: NextRequest) {
       toolsUsed,
     });
 
+    const autoClosed = await autoCloseRelatedInboxMessages({
+      builderId: auth.dbUserId,
+      source: 'chat_message',
+      projectId: resolvedProjectId ?? targetProject?.id ?? null,
+      activityKey: matchedActivityKeyForClose,
+      linkedReportId: linkedReportIdForClose,
+      messageText: text,
+      includeUnlinkedQuestions: Boolean(linkedReportIdForClose && resolvedProjectId),
+      reasonNote: `بسته‌شده با پیام جدید در چت: ${text.slice(0, 120)}`,
+      resolvedByName: auth.displayName || auth.username || 'کاربر',
+      resolvedBySource: 'chat_message',
+    }).catch(() => ({ closedCount: 0, closedIds: [] as number[] }));
+
     return NextResponse.json({
       userMessage: userMsg,
       assistantMessage: assistantMsg,
       progressUpdated,
       resolvedProjectId,
+      closedInboxCount: autoClosed.closedCount,
     });
   } catch (error) {
     return handleRouteError(error, 'پردازش پیام دستیار انجام نشد.');

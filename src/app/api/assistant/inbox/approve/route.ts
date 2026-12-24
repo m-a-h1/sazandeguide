@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  autoCloseRelatedInboxMessages,
   getProjectWorkflow,
   listInboxMessagesForActor,
   updateInboxApprovalStatus,
@@ -112,6 +113,19 @@ export async function POST(request: NextRequest) {
           ],
         });
       }
+
+      await autoCloseRelatedInboxMessages({
+        builderId: auth.dbUserId,
+        source: 'approval',
+        projectId: updatedMsg.projectId,
+        activityKey: updatedMsg.activityKey,
+        reasonNote:
+          decision === 'approved'
+            ? 'پس از تأیید مدیر به‌صورت خودکار بسته شد.'
+            : 'پس از رد درخواست توسط مدیر به‌صورت خودکار بسته شد.',
+        resolvedByName: auth.displayName || auth.username || 'مدیر',
+        resolvedBySource: 'approval',
+      }).catch(() => {});
     }
 
     const inbox = await listInboxMessagesForActor({

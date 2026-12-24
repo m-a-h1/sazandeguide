@@ -5,7 +5,13 @@ import {
   AssistantInboxMessageModel,
   type AssistantInboxKind,
   type AssistantInboxMessageDoc,
+  type AssistantInboxResolutionSource,
+  type AssistantInboxResolutionStatus,
 } from '../models/AssistantInboxMessage';
+import {
+  findAutoClosableInboxMessageIds,
+  type AutoCloseEvent,
+} from '../utils/assistantInboxResolution';
 import {
   ProjectWorkflowModel,
   type ProjectWorkflowDoc,
@@ -395,6 +401,11 @@ export async function upsertAssistantInboxMessage(params: {
       activityKey: params.activityKey ?? '',
       approvalStatus: params.approvalStatus ?? 'none',
       approvalPayload: params.approvalPayload ?? null,
+      resolutionStatus: 'open',
+      resolutionNote: '',
+      resolvedAt: null,
+      resolvedByName: '',
+      resolvedBySource: '',
       isRead: false,
       readAt: null,
       deliveryChannel: 'inbox_pending',
@@ -507,6 +518,129 @@ export async function updateInboxApprovalStatus(params: {
     },
     { returnDocument: 'after' }
   ).lean();
+}
+
+export async function resolveInboxMessage(params: {
+  builderId: number;
+  recipientActorType: 'builder_admin' | 'team_user';
+  recipientActorId: number;
+  messageId: number;
+  resolutionStatus: Exclude<AssistantInboxResolutionStatus, 'open'>;
+  resolutionNote: string;
+  resolvedByName: string;
+  resolvedBySource: Exclude<AssistantInboxResolutionSource, ''>;
+}): Promise<AssistantInboxMessageDoc | null> {
+  await connectToDatabase();
+  return AssistantInboxMessageModel.findOneAndUpdate(
+    {
+      id: params.messageId,
+      builderId: params.builderId,
+      recipientActorType: params.recipientActorType,
+      recipientActorId: params.recipientActorId,
+      kind: { $ne: 'approval_request' },
+    },
+    {
+      $set: {
+        resolutionStatus: params.resolutionStatus,
+        resolutionNote: params.resolutionNote.slice(0, 1000),
+        resolvedAt: new Date(),
+        resolvedByName: params.resolvedByName.slice(0, 120),
+        resolvedBySource: params.resolvedBySource,
+        isRead: true,
+        readAt: new Date(),
+      },
+    },
+    { returnDocument: 'after' }
+  ).lean();
+}
+
+export async function autoCloseRelatedInboxMessages(
+  params: AutoCloseEvent & {
+    builderId: number;
+    reasonNote: string;
+    resolvedByName: string;
+    resolvedBySource: 'chat_message' | 'workflow_update' | 'approval';
+  }
+): Promise<{ closedCount: number; closedIds: number[] }> {
+  await connectToDatabase();
+  const projectClauses: Array<Record<string, unknown>> = [];
+  if (params.projectId !== null) {
+    projectClauses.push({ projectId: params.projectId });
+  }
+  if (params.includeUnlinkedQuestions) {
+    projectClauses.push({ projectId: null });
+  }
+  if (projectClauses.length === 0) {
+    return { closedCount: 0, closedIds: [] };
+  }
+
+  const openDocs = await AssistantInboxMessageModel.find({
+    builderId: params.builderId,
+    kind: { $in: ['question', 'conflict', 'reminder'] },
+    $and: [
+      { $or: projectClauses },
+      {
+        $or: [
+          { resolutionStatus: 'open' },
+          { resolutionStatus: { $exists: false } },
+          { resolutionStatus: null },
+        ],
+      },
+    ],
+  })
+    .select({
+      id: 1,
+      projectId: 1,
+      kind: 1,
+      title: 1,
+      body: 1,
+      basisSummary: 1,
+      dedupeKey: 1,
+      activityKey: 1,
+      approvalStatus: 1,
+      resolutionStatus: 1,
+    })
+    .lean();
+
+  if (openDocs.length === 0) {
+    return { closedCount: 0, closedIds: [] };
+  }
+
+  const closedIds = findAutoClosableInboxMessageIds(openDocs, {
+    source: params.source,
+    projectId: params.projectId,
+    activityKey: params.activityKey,
+    updatedFields: params.updatedFields,
+    linkedReportId: params.linkedReportId,
+    messageText: params.messageText,
+    includeUnlinkedQuestions: params.includeUnlinkedQuestions,
+    excludeMessageId: params.excludeMessageId,
+  });
+
+  if (closedIds.length === 0) {
+    return { closedCount: 0, closedIds: [] };
+  }
+
+  const now = new Date();
+  await AssistantInboxMessageModel.updateMany(
+    {
+      builderId: params.builderId,
+      id: { $in: closedIds },
+    },
+    {
+      $set: {
+        resolutionStatus: 'auto_closed',
+        resolutionNote: params.reasonNote.slice(0, 500),
+        resolvedAt: now,
+        resolvedByName: params.resolvedByName.slice(0, 120),
+        resolvedBySource: params.resolvedBySource,
+        isRead: true,
+        readAt: now,
+      },
+    }
+  );
+
+  return { closedCount: closedIds.length, closedIds };
 }
 
 export async function listChatMessages(params: {

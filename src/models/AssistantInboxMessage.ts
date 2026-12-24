@@ -9,6 +9,20 @@ export type AssistantInboxKind =
   | 'lesson_learned'
   | 'chat_reply';
 
+export type AssistantInboxResolutionStatus =
+  | 'open'
+  | 'answered'
+  | 'dismissed'
+  | 'auto_closed';
+
+export type AssistantInboxResolutionSource =
+  | ''
+  | 'inline_reply'
+  | 'inline_cancel'
+  | 'chat_message'
+  | 'workflow_update'
+  | 'approval';
+
 export interface AssistantInboxMessageDoc {
   id: number;
   builderId: number;
@@ -25,6 +39,11 @@ export interface AssistantInboxMessageDoc {
   activityKey: string;
   approvalStatus: 'none' | 'pending' | 'approved' | 'rejected';
   approvalPayload: Record<string, unknown> | null;
+  resolutionStatus: AssistantInboxResolutionStatus;
+  resolutionNote: string;
+  resolvedAt: Date | null;
+  resolvedByName: string;
+  resolvedBySource: AssistantInboxResolutionSource;
   isRead: boolean;
   readAt: Date | null;
   deliveryChannel: 'in_app_badge' | 'web_push' | 'inbox_pending';
@@ -71,6 +90,27 @@ const AssistantInboxMessageSchema = new Schema<AssistantInboxMessageDoc>(
       default: 'none',
     },
     approvalPayload: { type: Schema.Types.Mixed, default: null },
+    resolutionStatus: {
+      type: String,
+      enum: ['open', 'answered', 'dismissed', 'auto_closed'],
+      default: 'open',
+      index: true,
+    },
+    resolutionNote: { type: String, default: '' },
+    resolvedAt: { type: Date, default: null },
+    resolvedByName: { type: String, default: '' },
+    resolvedBySource: {
+      type: String,
+      enum: [
+        '',
+        'inline_reply',
+        'inline_cancel',
+        'chat_message',
+        'workflow_update',
+        'approval',
+      ],
+      default: '',
+    },
     isRead: { type: Boolean, default: false, index: true },
     readAt: { type: Date, default: null },
     deliveryChannel: {

@@ -34,6 +34,13 @@ import {
   OPEN_ASSISTANT_CHAT_EVENT,
   emitAssistantSync,
 } from './BuildProcessAssistantView';
+import {
+  getResolutionLabelFa,
+  isMessageAwaitingResponse,
+  normalizeResolutionStatus,
+  type InboxResolutionSource,
+  type InboxResolutionStatus,
+} from '../utils/assistantInboxResolution';
 
 type AssistantTab = 'inbox' | 'chat' | 'workflow' | 'library';
 
@@ -49,13 +56,20 @@ interface InboxMessage {
     | 'conflict'
     | 'approval_request'
     | 'question'
-    | 'template_suggestion';
+    | 'template_suggestion'
+    | 'lesson_learned'
+    | 'chat_reply';
   title: string;
   body: string;
   basisSummary: string;
   dueDateJalali: string;
   activityKey: string;
   approvalStatus: 'none' | 'pending' | 'approved' | 'rejected';
+  resolutionStatus?: InboxResolutionStatus;
+  resolutionNote?: string;
+  resolvedAt?: string | null;
+  resolvedByName?: string;
+  resolvedBySource?: InboxResolutionSource;
   isRead: boolean;
   deliveryChannel: 'in_app_badge' | 'web_push' | 'inbox_pending';
   pushSentCount: number;
@@ -150,6 +164,8 @@ const KIND_LABEL: Record<InboxMessage['kind'], string> = {
   approval_request: 'درخواست تأیید',
   question: 'نیاز به پاسخ',
   template_suggestion: 'پیشنهاد الگو',
+  lesson_learned: 'درس آموخته',
+  chat_reply: 'پاسخ دستیار',
 };
 
 const CONFIDENCE_LABEL: Record<string, string> = {
@@ -244,6 +260,7 @@ export function ExecutiveAssistantWidget({
   const [lessonNote, setLessonNote] = useState('');
   const [showAuditLog, setShowAuditLog] = useState(false);
   const [approvalNotes, setApprovalNotes] = useState<Record<number, string>>({});
+  const [replyDrafts, setReplyDrafts] = useState<Record<number, string>>({});
   const [pendingShiftConfirm, setPendingShiftConfirm] = useState<{
     activityKey: string;
     forecastDate: string;
@@ -571,6 +588,65 @@ export function ExecutiveAssistantWidget({
     }
   };
 
+  const handleInlineInboxAction = async (
+    msg: InboxMessage,
+    action: 'reply' | 'cancel'
+  ) => {
+    const draft = (replyDrafts[msg.id] ?? '').trim();
+    if (action === 'reply' && !draft) {
+      flash('err', 'لطفاً متن پاسخ را وارد کنید.');
+      return;
+    }
+    setActionBusy(`reply_${msg.id}`);
+    try {
+      const res = await fetch('/api/assistant/inbox/reply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messageId: msg.id,
+          action,
+          answer: draft,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        flash('err', data.error || 'ثبت پاسخ انجام نشد.');
+        return;
+      }
+      setReplyDrafts((prev) => {
+        const next = { ...prev };
+        delete next[msg.id];
+        return next;
+      });
+      setUnreadCount(Number(data.unreadCount ?? 0));
+      if (data.message) {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === msg.id ? { ...m, ...data.message } : m))
+        );
+      }
+      const resolvedId =
+        typeof data.resolvedProjectId === 'number'
+          ? data.resolvedProjectId
+          : msg.projectId ?? effectiveProjectId;
+      if (action === 'cancel') {
+        flash('ok', 'پیام لغو و بسته شد.');
+      } else if (data.progressUpdated) {
+        flash('ok', data.assistantNote || 'پاسخ ثبت شد و نقشه ساخت به‌روزرسانی گردید.');
+      } else {
+        flash('ok', 'پاسخ شما ثبت و پیام بسته شد.');
+      }
+      await fetchStatus(resolvedId);
+      if (action === 'reply') {
+        void fetchChat(chatThreadKey);
+      }
+      if (data.progressUpdated) {
+        emitAssistantSync(resolvedId);
+      }
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
   const handleInitWorkflow = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!effectiveProjectId) {
@@ -828,6 +904,12 @@ export function ExecutiveAssistantWidget({
           ? data.resolvedProjectId
           : effectiveProjectId;
       void fetchStatus(resolvedId);
+      if (typeof data.closedInboxCount === 'number' && data.closedInboxCount > 0) {
+        flash(
+          'ok',
+          `${toPersianDigits(data.closedInboxCount)} پیام مرتبط در صندوق به‌صورت خودکار بسته شد.`
+        );
+      }
       if (
         data.progressUpdated ||
         (Array.isArray(data.assistantMessage?.toolsUsed) &&
@@ -1063,15 +1145,22 @@ export function ExecutiveAssistantWidget({
                     const isApproval =
                       msg.kind === 'approval_request' &&
                       msg.approvalStatus === 'pending';
+                    const resolutionStatus = normalizeResolutionStatus(
+                      msg.resolutionStatus
+                    );
+                    const isClosed = resolutionStatus !== 'open';
+                    const awaitsInlineReply = isMessageAwaitingResponse(msg);
                     return (
                       <div
                         key={msg.id}
                         className={`rounded-xl border p-2.5 text-xs transition-colors ${
                           isHighlighted
                             ? 'border-sky-500 bg-sky-50/70'
-                            : !msg.isRead
-                              ? 'border-amber-200 bg-amber-50/40'
-                              : 'border-slate-200 bg-white'
+                            : isClosed
+                              ? 'border-slate-200 bg-slate-50/70 opacity-90'
+                              : !msg.isRead
+                                ? 'border-amber-200 bg-amber-50/40'
+                                : 'border-slate-200 bg-white'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -1188,6 +1277,82 @@ export function ExecutiveAssistantWidget({
                           <div className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-red-800">
                             <AlertTriangle className="h-3.5 w-3.5" />
                             رد‌شده توسط مدیر
+                          </div>
+                        )}
+
+                        {awaitsInlineReply && (
+                          <div className="mt-2 space-y-1.5 border-t border-slate-200/80 pt-2">
+                            <textarea
+                              rows={2}
+                              value={replyDrafts[msg.id] ?? ''}
+                              onChange={(e) =>
+                                setReplyDrafts((prev) => ({
+                                  ...prev,
+                                  [msg.id]: e.target.value,
+                                }))
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && !e.shiftKey) {
+                                  e.preventDefault();
+                                  void handleInlineInboxAction(msg, 'reply');
+                                }
+                              }}
+                              placeholder="پاسخ یا اطلاعات درخواستی را اینجا بنویسید..."
+                              className="w-full resize-none rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] leading-5 text-slate-900 placeholder:text-slate-400 focus:border-sky-700 focus:outline-none"
+                            />
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={
+                                  actionBusy === `reply_${msg.id}` ||
+                                  !(replyDrafts[msg.id] ?? '').trim()
+                                }
+                                onClick={() =>
+                                  void handleInlineInboxAction(msg, 'reply')
+                                }
+                                className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-slate-900 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+                              >
+                                <Send className="h-3 w-3" />
+                                ثبت پاسخ
+                              </button>
+                              <button
+                                type="button"
+                                disabled={actionBusy === `reply_${msg.id}`}
+                                onClick={() =>
+                                  void handleInlineInboxAction(msg, 'cancel')
+                                }
+                                className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-red-50 hover:border-red-200 hover:text-red-700 disabled:opacity-50"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                                انصراف / رد
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {isClosed && (
+                          <div className="mt-2 flex flex-wrap items-start gap-1.5 border-t border-slate-200/70 pt-1.5 text-[10px]">
+                            <span
+                              className={`inline-flex items-center gap-1 font-bold ${
+                                resolutionStatus === 'dismissed'
+                                  ? 'text-slate-600'
+                                  : resolutionStatus === 'answered'
+                                    ? 'text-emerald-800'
+                                    : 'text-sky-800'
+                              }`}
+                            >
+                              {resolutionStatus === 'dismissed' ? (
+                                <X className="h-3 w-3" />
+                              ) : (
+                                <Check className="h-3 w-3" />
+                              )}
+                              {getResolutionLabelFa(resolutionStatus)}
+                            </span>
+                            {msg.resolutionNote && (
+                              <span className="text-slate-600 break-words">
+                                — {msg.resolutionNote}
+                              </span>
+                            )}
                           </div>
                         )}
                       </div>
