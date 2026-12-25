@@ -2,7 +2,9 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeftRight,
+  Bell,
   Building2,
   CheckCircle2,
   Clock,
@@ -29,6 +31,8 @@ import type {
   ProjectSalePaymentStatus,
   ProjectSalePaymentStep,
   ProjectSaleUnit,
+  ProjectSellQueueEntry,
+  ProjectSellQueueStatus,
   ProjectWaitlistEntry,
   ProjectWaitlistStatus,
 } from '../types/app';
@@ -42,9 +46,11 @@ import {
 import {
   applyInterestPercent,
   computeAllProjectsSalesOverview,
+  computeBuybackAlarmStatus,
   computeLatestVersionCostBasis,
   computePricePerSqmFromTotal,
   computeProjectSalesSummary,
+  computeUnitSoldSummary,
   getLatestPricingVersionForProject,
   getUnitEffectivePrice,
   getUnitSalePrice,
@@ -56,9 +62,11 @@ import {
   BulkUnitsSetupModal,
   BuyerAccountModal,
   CreateSaleOrderModal,
+  EditSaleOrderModal,
   OrderPaymentModal,
   SaleConfigModal,
   SaleUnitModal,
+  SellQueueModal,
   WaitlistModal,
 } from './ProjectSalesModals';
 
@@ -69,6 +77,13 @@ const WAITLIST_STATUS_LABELS: Record<ProjectWaitlistStatus, string> = {
   waiting: 'در صف انتظار',
   contacted: 'تماس گرفته شد',
   converted: 'تبدیل به خرید',
+  canceled: 'انصراف',
+};
+
+const SELL_QUEUE_STATUS_LABELS: Record<ProjectSellQueueStatus, string> = {
+  waiting: 'در صف فروش',
+  matched: 'تطبیق‌یافته',
+  sold: 'فروخته‌شده / بازخرید',
   canceled: 'انصراف',
 };
 
@@ -101,6 +116,7 @@ export function ProjectSalesView() {
   const [salesCounterparties, setSalesCounterparties] = useState<Counterparty[]>([]);
   const [orders, setOrders] = useState<ProjectSaleOrder[]>([]);
   const [waitlist, setWaitlist] = useState<ProjectWaitlistEntry[]>([]);
+  const [sellQueue, setSellQueue] = useState<ProjectSellQueueEntry[]>([]);
   const [latestVersions, setLatestVersions] = useState<PricingVersion[]>([]);
 
   const [draftInterestInput, setDraftInterestInput] = useState<string>('0');
@@ -116,8 +132,12 @@ export function ProjectSalesView() {
 
   // Filters / search
   const [buyerSearch, setBuyerSearch] = useState('');
+  const [queueSection, setQueueSection] = useState<'buy' | 'sell'>('buy');
   const [waitlistFilter, setWaitlistFilter] = useState<
     'active' | 'all' | 'converted'
+  >('active');
+  const [sellQueueFilter, setSellQueueFilter] = useState<
+    'active' | 'all' | 'sold'
   >('active');
   const [orderSearch, setOrderSearch] = useState('');
 
@@ -129,9 +149,15 @@ export function ProjectSalesView() {
   const [orderModalOpen, setOrderModalOpen] = useState(false);
   const [orderModalMode, setOrderModalMode] = useState<'share' | 'unit'>('share');
   const [orderModalUnitId, setOrderModalUnitId] = useState<number | null>(null);
+  const [editingOrder, setEditingOrder] = useState<ProjectSaleOrder | null>(null);
   const [convertingWaitlist, setConvertingWaitlist] =
     useState<ProjectWaitlistEntry | null>(null);
   const [waitlistModalOpen, setWaitlistModalOpen] = useState(false);
+  const [sellQueueModalOpen, setSellQueueModalOpen] = useState(false);
+  const [editingSellQueueEntry, setEditingSellQueueEntry] =
+    useState<ProjectSellQueueEntry | null>(null);
+  const [prefillSellQueueOrder, setPrefillSellQueueOrder] =
+    useState<ProjectSaleOrder | null>(null);
   const [buyerModalOpen, setBuyerModalOpen] = useState(false);
   const [editingBuyer, setEditingBuyer] = useState<ProjectBuyerAccount | null>(
     null
@@ -141,8 +167,10 @@ export function ProjectSalesView() {
 
   const [confirmState, setConfirmState] = useState<
     | { kind: 'cancel_order'; order: ProjectSaleOrder }
+    | { kind: 'delete_order'; order: ProjectSaleOrder }
     | { kind: 'delete_unit'; unit: ProjectSaleUnit }
     | { kind: 'delete_waitlist'; entry: ProjectWaitlistEntry }
+    | { kind: 'delete_sell_queue'; entry: ProjectSellQueueEntry }
     | null
   >(null);
 
@@ -185,6 +213,7 @@ export function ProjectSalesView() {
       );
       setOrders(Array.isArray(data.orders) ? data.orders : []);
       setWaitlist(Array.isArray(data.waitlist) ? data.waitlist : []);
+      setSellQueue(Array.isArray(data.sellQueue) ? data.sellQueue : []);
       setLatestVersions(
         Array.isArray(data.latestVersions) ? data.latestVersions : []
       );
@@ -355,6 +384,69 @@ export function ProjectSalesView() {
         : [],
     [waitlist, selectedProject]
   );
+
+  const projectSellQueue = useMemo(
+    () =>
+      selectedProject
+        ? sellQueue.filter((s) => s.projectId === selectedProject.id)
+        : [],
+    [sellQueue, selectedProject]
+  );
+
+  const activeProjectShareOrders = useMemo(
+    () =>
+      projectOrders.filter(
+        (o) => o.status === 'active' && o.saleType === 'share'
+      ),
+    [projectOrders]
+  );
+
+  const activeSellQueueCount = useMemo(
+    () =>
+      projectSellQueue.filter(
+        (s) => s.status === 'waiting' || s.status === 'matched'
+      ).length,
+    [projectSellQueue]
+  );
+
+  const urgentBuybackSummary = useMemo(() => {
+    const orderAlarms: Array<{
+      id: number;
+      name: string;
+      status: ReturnType<typeof computeBuybackAlarmStatus>;
+    }> = [];
+    for (const o of activeProjectShareOrders) {
+      const alarm = computeBuybackAlarmStatus({
+        commitmentDateJalali: o.buybackCommitmentDateJalali,
+        alarmDaysBefore: o.buybackAlarmDaysBefore,
+      });
+      if (alarm.isUrgent) {
+        orderAlarms.push({ id: o.id, name: o.buyerName, status: alarm });
+      }
+    }
+
+    const queueAlarms: Array<{
+      id: number;
+      name: string;
+      status: ReturnType<typeof computeBuybackAlarmStatus>;
+    }> = [];
+    for (const s of projectSellQueue) {
+      if (s.status === 'sold' || s.status === 'canceled') continue;
+      const alarm = computeBuybackAlarmStatus({
+        commitmentDateJalali: s.commitmentDateJalali,
+        alarmDaysBefore: s.alarmDaysBefore,
+      });
+      if (alarm.isUrgent) {
+        queueAlarms.push({ id: s.id, name: s.sellerName, status: alarm });
+      }
+    }
+
+    return {
+      orderAlarms,
+      queueAlarms,
+      totalCount: orderAlarms.length + queueAlarms.length,
+    };
+  }, [activeProjectShareOrders, projectSellQueue]);
 
   const buyerMap = useMemo(() => {
     const map = new Map<number, ProjectBuyerAccount>();
@@ -568,6 +660,7 @@ export function ProjectSalesView() {
       fetchSalesData(),
       refreshCounterpartiesData().catch(() => {}),
     ]);
+    window.dispatchEvent(new CustomEvent('treasury:sync'));
     showBanner('success', 'معامله فروش با موفقیت ثبت و ظرفیت سهام به‌روزرسانی شد.');
     return null;
   };
@@ -601,6 +694,7 @@ export function ProjectSalesView() {
       return data?.error || 'به‌روزرسانی پرداخت انجام نشد.';
     }
     await fetchSalesData();
+    window.dispatchEvent(new CustomEvent('treasury:sync'));
     showBanner('success', 'وضعیت و مراحل پرداخت قرارداد به‌روزرسانی شد.');
     return null;
   };
@@ -627,6 +721,7 @@ export function ProjectSalesView() {
       return;
     }
     await fetchSalesData();
+    window.dispatchEvent(new CustomEvent('treasury:sync'));
     showBanner('success', 'مرحله پرداخت با موفقیت انجام‌شده ثبت شد.');
   };
 
@@ -674,6 +769,89 @@ export function ProjectSalesView() {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       showBanner('error', data?.error || 'تغییر وضعیت انجام نشد.');
+      return;
+    }
+    await fetchSalesData();
+  };
+
+  const handleEditOrderContract = async (
+    payload: Record<string, unknown>
+  ): Promise<string | null> => {
+    const res = await fetch('/api/project-sales/orders', {
+      method: 'PATCH',
+      credentials: 'include',
+      headers: {
+        ...getAuthHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        ...payload,
+        action: 'edit_contract',
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return data?.error || 'ویرایش قرارداد انجام نشد.';
+    }
+    await Promise.all([
+      fetchSalesData(),
+      refreshCounterpartiesData().catch(() => {}),
+    ]);
+    window.dispatchEvent(new CustomEvent('treasury:sync'));
+    showBanner('success', 'اطلاعات قرارداد فروش با موفقیت به‌روزرسانی شد.');
+    return null;
+  };
+
+  const handleSaveSellQueue = async (
+    payload: Record<string, unknown>,
+    entryId?: number
+  ): Promise<string | null> => {
+    const res = await fetch('/api/project-sales/sell-queue', {
+      method: entryId ? 'PATCH' : 'POST',
+      credentials: 'include',
+      headers: {
+        ...getAuthHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(entryId ? { ...payload, entryId } : payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return data?.error || 'ذخیره درخواست در صف فروش انجام نشد.';
+    }
+    await Promise.all([
+      fetchSalesData(),
+      refreshCounterpartiesData().catch(() => {}),
+    ]);
+    showBanner(
+      'success',
+      entryId
+        ? 'درخواست صف فروش به‌روزرسانی شد.'
+        : 'درخواست فروش سهام در صف فروش ثبت شد.'
+    );
+    return null;
+  };
+
+  const handleChangeSellQueueStatus = async (
+    entry: ProjectSellQueueEntry,
+    status: ProjectSellQueueStatus
+  ) => {
+    const res = await fetch('/api/project-sales/sell-queue', {
+      method: 'PATCH',
+      credentials: 'include',
+      headers: {
+        ...getAuthHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        projectId: entry.projectId,
+        entryId: entry.id,
+        status,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showBanner('error', data?.error || 'تغییر وضعیت صف فروش انجام نشد.');
       return;
     }
     await fetchSalesData();
@@ -732,7 +910,30 @@ export function ProjectSalesView() {
         return;
       }
       await fetchSalesData();
-      showBanner('success', 'قرارداد لغو و سهام/واحد مرتبط آزاد شد.');
+      window.dispatchEvent(new CustomEvent('treasury:sync'));
+      showBanner('success', 'قرارداد لغو، چک‌های مرتبط حذف و سهام/واحد آزاد شد.');
+    } else if (confirmState.kind === 'delete_order') {
+      const res = await fetch('/api/project-sales/orders', {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: {
+          ...getAuthHeaders(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          projectId: confirmState.order.projectId,
+          orderId: confirmState.order.id,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setConfirmState(null);
+      if (!res.ok) {
+        showBanner('error', data?.error || 'حذف قرارداد انجام نشد.');
+        return;
+      }
+      await fetchSalesData();
+      window.dispatchEvent(new CustomEvent('treasury:sync'));
+      showBanner('success', 'قرارداد و همه چک‌های مرتبط حذف شدند و موجودی به‌روز شد.');
     } else if (confirmState.kind === 'delete_unit') {
       const res = await fetch('/api/project-sales/units', {
         method: 'DELETE',
@@ -775,6 +976,27 @@ export function ProjectSalesView() {
       }
       await fetchSalesData();
       showBanner('success', 'رکورد لیست انتظار حذف شد.');
+    } else if (confirmState.kind === 'delete_sell_queue') {
+      const res = await fetch('/api/project-sales/sell-queue', {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: {
+          ...getAuthHeaders(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          projectId: confirmState.entry.projectId,
+          entryId: confirmState.entry.id,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setConfirmState(null);
+      if (!res.ok) {
+        showBanner('error', data?.error || 'حذف از صف فروش انجام نشد.');
+        return;
+      }
+      await fetchSalesData();
+      showBanner('success', 'رکورد صف فروش حذف شد.');
     }
   };
 
@@ -790,6 +1012,18 @@ export function ProjectSalesView() {
       return true;
     });
   }, [projectWaitlist, waitlistFilter]);
+
+  const filteredSellQueue = useMemo(() => {
+    return projectSellQueue.filter((s) => {
+      if (sellQueueFilter === 'active') {
+        return s.status === 'waiting' || s.status === 'matched';
+      }
+      if (sellQueueFilter === 'sold') {
+        return s.status === 'sold';
+      }
+      return true;
+    });
+  }, [projectSellQueue, sellQueueFilter]);
 
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
@@ -1506,17 +1740,68 @@ export function ProjectSalesView() {
 
                 <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
                   <div className="text-[11px] font-semibold text-slate-500">
-                    سهامداران و لیست انتظار
+                    سهامداران و صف خرید/فروش
                   </div>
                   <div className="mt-1.5 text-lg font-extrabold text-slate-900 tabular-nums">
                     {formatNumberFa(selectedSummary.shareholdersCount)} سهامدار
                   </div>
                   <div className="mt-1 text-[11px] text-amber-800 tabular-nums">
-                    {formatNumberFa(selectedSummary.activeWaitlistCount)} نفر در لیست انتظار
+                    خرید: {formatNumberFa(selectedSummary.activeWaitlistCount)} ·
+                    فروش: {formatNumberFa(activeSellQueueCount)}
                   </div>
                 </div>
               </div>
             </div>
+
+            {urgentBuybackSummary.totalCount > 0 && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950"
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                  <div>
+                    <div className="font-bold">
+                      هشدار سررسید تعهد بازخرید سهام (
+                      {formatNumberFa(urgentBuybackSummary.totalCount)} مورد نزدیک یا
+                      گذشته)
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-amber-900">
+                      {urgentBuybackSummary.orderAlarms.length > 0 &&
+                        `${formatNumberFa(urgentBuybackSummary.orderAlarms.length)} قرارداد فعال سهام`}
+                      {urgentBuybackSummary.orderAlarms.length > 0 &&
+                        urgentBuybackSummary.queueAlarms.length > 0 &&
+                        ' · '}
+                      {urgentBuybackSummary.queueAlarms.length > 0 &&
+                        `${formatNumberFa(urgentBuybackSummary.queueAlarms.length)} درخواست فعال در صف فروش`}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {urgentBuybackSummary.orderAlarms.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('shareholders')}
+                      className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-[11px] font-semibold text-amber-950 hover:bg-amber-100"
+                    >
+                      مشاهده قراردادها
+                    </button>
+                  )}
+                  {urgentBuybackSummary.queueAlarms.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('waitlist');
+                        setQueueSection('sell');
+                      }}
+                      className="rounded-lg bg-amber-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-amber-800"
+                    >
+                      مشاهده صف فروش
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Sub-Tabs */}
             <div
@@ -1536,7 +1821,7 @@ export function ProjectSalesView() {
                   },
                   {
                     id: 'waitlist',
-                    label: `لیست انتظار (${formatNumberFa(selectedSummary.activeWaitlistCount)})`,
+                    label: `صف خرید و فروش (${formatNumberFa(selectedSummary.activeWaitlistCount + activeSellQueueCount)})`,
                   },
                   {
                     id: 'buyers',
@@ -1934,6 +2219,41 @@ export function ProjectSalesView() {
                                         قیمت تعیین‌نشده
                                       </div>
                                     )}
+                                    {(() => {
+                                      const soldSummary = computeUnitSoldSummary(
+                                        unit,
+                                        projectOrders
+                                      );
+                                      if (!soldSummary.hasActiveSales) return null;
+                                      return (
+                                        <div className="mt-1.5 space-y-0.5 rounded-md border border-emerald-200 bg-emerald-50/80 px-2 py-1.5 text-[11px] text-emerald-950">
+                                          <div className="flex items-center justify-between gap-2 font-extrabold">
+                                            <span>
+                                              {soldSummary.isWholeSold
+                                                ? 'مبلغ فروش‌رفته:'
+                                                : `فروش‌رفته (${formatNumberFa(soldSummary.soldSharesCount)} سهم):`}
+                                            </span>
+                                            <span>
+                                              {formatCurrencyValue(
+                                                soldSummary.soldAmount,
+                                                selectedProject.currency
+                                              )}
+                                            </span>
+                                          </div>
+                                          {soldSummary.soldPricePerSqm > 0 && (
+                                            <div className="flex items-center justify-between gap-2 text-[10px] text-emerald-800">
+                                              <span>نرخ فروش هر متر:</span>
+                                              <span className="font-bold">
+                                                {formatCurrencyValue(
+                                                  soldSummary.soldPricePerSqm,
+                                                  selectedProject.currency
+                                                )}
+                                              </span>
+                                            </div>
+                                          )}
+                                        </div>
+                                      );
+                                    })()}
                                   </div>
 
                                   {directSharesSoldOnUnit > 0 && !isWholeSold && (
@@ -2285,30 +2605,74 @@ export function ProjectSalesView() {
                                     · {PAYMENT_STATUS_LABELS[o.paymentStatus]}
                                   </div>
                                   {hasSteps && (
-                                    <div className="mt-1 text-[11px] font-medium text-sky-900">
-                                      {toPersianDigits(paidStepsCount)} از{' '}
-                                      {toPersianDigits(steps.length)} مرحله انجام شد
-                                      {nextPendingStep ? (
-                                        <span className="text-slate-500">
-                                          {' '}
-                                          · بعدی: {nextPendingStep.title} (
-                                          {formatCurrencyValue(
-                                            nextPendingStep.amount,
-                                            selectedProject.currency
-                                          )}
-                                          {nextPendingStep.dueDateJalali
-                                            ? `، سررسید ${formatJalaliDisplay(
-                                                nextPendingStep.dueDateJalali
-                                              )}`
-                                            : ''}
-                                          )
-                                        </span>
-                                      ) : null}
+                                    <div className="mt-1 space-y-0.5 text-[11px] font-medium text-sky-900">
+                                      <div>
+                                        {toPersianDigits(paidStepsCount)} از{' '}
+                                        {toPersianDigits(steps.length)} مرحله انجام شد
+                                        {nextPendingStep ? (
+                                          <span className="text-slate-500">
+                                            {' '}
+                                            · بعدی: {nextPendingStep.title} (
+                                            {formatCurrencyValue(
+                                              nextPendingStep.amount,
+                                              selectedProject.currency
+                                            )}
+                                            {nextPendingStep.dueDateJalali
+                                              ? `، سررسید ${formatJalaliDisplay(
+                                                  nextPendingStep.dueDateJalali
+                                                )}`
+                                              : ''}
+                                            )
+                                          </span>
+                                        ) : null}
+                                      </div>
+                                      {(() => {
+                                        const linkedCount = steps.filter((st) =>
+                                          Boolean(st.linkedCheckId)
+                                        ).length;
+                                        if (linkedCount === 0) return null;
+                                        return (
+                                          <div className="text-[10px] font-semibold text-indigo-700">
+                                            {toPersianDigits(linkedCount)} چک متصل به خزانه‌داری
+                                          </div>
+                                        );
+                                      })()}
                                     </div>
                                   )}
                                 </td>
                                 <td className="px-4 py-3 text-slate-600">
-                                  {formatJalaliDisplay(o.saleDateJalali)}
+                                  <div>{formatJalaliDisplay(o.saleDateJalali)}</div>
+                                  {o.saleType === 'share' &&
+                                    o.status === 'active' &&
+                                    (() => {
+                                      const alarm = computeBuybackAlarmStatus({
+                                        commitmentDateJalali:
+                                          o.buybackCommitmentDateJalali,
+                                        alarmDaysBefore:
+                                          o.buybackAlarmDaysBefore,
+                                      });
+                                      if (!alarm.hasCommitment) return null;
+                                      return (
+                                        <div
+                                          className={`mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                            alarm.state === 'overdue'
+                                              ? 'bg-red-100 text-red-800'
+                                              : alarm.state === 'due' ||
+                                                  alarm.state === 'alarm'
+                                                ? 'bg-amber-100 text-amber-900'
+                                                : 'bg-slate-100 text-slate-700'
+                                          }`}
+                                          title={`یادآوری ${toPersianDigits(alarm.alarmDaysBefore)} روز قبل از سررسید`}
+                                        >
+                                          {alarm.isUrgent ? (
+                                            <Bell className="h-3 w-3 shrink-0" />
+                                          ) : (
+                                            <Clock className="h-3 w-3 shrink-0" />
+                                          )}
+                                          <span>{alarm.label}</span>
+                                        </div>
+                                      );
+                                    })()}
                                 </td>
                                 <td className="px-4 py-3 font-semibold">
                                   {o.status === 'canceled' ? (
@@ -2319,7 +2683,7 @@ export function ProjectSalesView() {
                                 </td>
                                 <td className="px-4 py-3 text-left">
                                   {o.status === 'active' && (
-                                    <div className="flex flex-wrap items-center justify-end gap-2">
+                                    <div className="flex flex-wrap items-center justify-end gap-1.5">
                                       {nextPendingStep && (
                                         <button
                                           type="button"
@@ -2336,26 +2700,79 @@ export function ProjectSalesView() {
                                       )}
                                       <button
                                         type="button"
+                                        onClick={() => setEditingOrder(o)}
+                                        className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-900 hover:bg-sky-100 whitespace-nowrap"
+                                      >
+                                        <Edit3 className="h-3 w-3" />
+                                        ویرایش قرارداد
+                                      </button>
+                                      {o.saleType === 'share' && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setEditingSellQueueEntry(null);
+                                            setPrefillSellQueueOrder(o);
+                                            setSellQueueModalOpen(true);
+                                          }}
+                                          className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap"
+                                        >
+                                          <ArrowLeftRight className="h-3 w-3" />
+                                          افزودن به صف فروش
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
                                         onClick={() => setPaymentModalOrder(o)}
                                         className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                                       >
                                         {hasSteps ? 'مدیریت مراحل' : 'پرداخت'}
                                       </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setConfirmState({
-                                            kind: 'cancel_order',
-                                            order: o,
-                                          })
-                                        }
-                                        className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100 whitespace-nowrap"
-                                      >
-                                        لغو قرارداد
-                                      </button>
-                                    </div>
-                                  )}
-                                </td>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setConfirmState({
+                                              kind: 'cancel_order',
+                                              order: o,
+                                            })
+                                          }
+                                          className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100 whitespace-nowrap"
+                                        >
+                                          لغو قرارداد
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setConfirmState({
+                                              kind: 'delete_order',
+                                              order: o,
+                                            })
+                                          }
+                                          title="حذف کامل قرارداد و چک‌های مرتبط"
+                                          className="inline-flex items-center justify-center rounded-lg border border-rose-200 bg-white p-1 text-rose-700 hover:bg-rose-50"
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" />
+                                        </button>
+                                      </div>
+                                    )}
+                                    {o.status === 'canceled' && (
+                                      <div className="flex items-center justify-end">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setConfirmState({
+                                              kind: 'delete_order',
+                                              order: o,
+                                            })
+                                          }
+                                          title="حذف کامل قرارداد و چک‌های مرتبط"
+                                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 whitespace-nowrap"
+                                        >
+                                          <Trash2 className="h-3 w-3" />
+                                          حذف
+                                        </button>
+                                      </div>
+                                    )}
+                                  </td>
                               </tr>
                             );
                           })}
@@ -2367,169 +2784,436 @@ export function ProjectSalesView() {
               </div>
             )}
 
-            {/* TAB 3: WAITLIST */}
+            {/* TAB 3: BUY & SELL QUEUES */}
             {activeTab === 'waitlist' && (
-              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900">
-                      لیست انتظار خریداران «{selectedProject.name}»
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      ثبت متقاضیان خرید سهم یا واحد همراه با شماره تماس و تبدیل یک‌کلیکی به خرید قطعی
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <select
-                      aria-label="فیلتر وضعیت لیست انتظار"
-                      value={waitlistFilter}
-                      onChange={(e) =>
-                        setWaitlistFilter(
-                          e.target.value as 'active' | 'all' | 'converted'
-                        )
-                      }
-                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-sky-700 focus:outline-none"
-                    >
-                      <option value="active">در صف انتظار و تماس</option>
-                      <option value="converted">تبدیل‌شده به خرید</option>
-                      <option value="all">همه موارد</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => setWaitlistModalOpen(true)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      افزودن به لیست انتظار
-                    </button>
-                  </div>
+              <div className="space-y-4">
+                <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setQueueSection('buy')}
+                    className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                      queueSection === 'buy'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    صف خرید / لیست انتظار (
+                    {formatNumberFa(selectedSummary.activeWaitlistCount)})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQueueSection('sell')}
+                    className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                      queueSection === 'sell'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    صف فروش سهام و بازخرید (
+                    {formatNumberFa(activeSellQueueCount)})
+                  </button>
                 </div>
 
-                {filteredWaitlist.length === 0 ? (
-                  <div className="p-10 text-center text-xs text-slate-500">
-                    در این بخش متقاضی ثبت نشده است.
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-right text-xs">
-                      <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                        <tr>
-                          <th className="px-4 py-3">متقاضی و تماس</th>
-                          <th className="px-4 py-3">درخواست</th>
-                          <th className="px-4 py-3">بودجه و تاریخ</th>
-                          <th className="px-4 py-3">وضعیت</th>
-                          <th className="px-4 py-3 text-left">اقدام</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 tabular-nums">
-                        {filteredWaitlist.map((entry) => (
-                          <tr key={entry.id} className="hover:bg-slate-50/70">
-                            <td className="px-4 py-3">
-                              <div className="font-bold text-slate-900">
-                                {entry.buyerName}
-                              </div>
-                              <div className="text-[11px] text-slate-500" dir="ltr">
-                                {toPersianDigits(entry.buyerPhone)}
-                              </div>
-                            </td>
-                            <td className="px-4 py-3">
-                              <div className="font-semibold text-slate-800">
-                                {entry.interestType === 'unit'
-                                  ? 'خرید واحد کامل'
-                                  : entry.interestType === 'share'
-                                    ? 'خرید سهم'
-                                    : 'سهم یا واحد'}
-                                {entry.requestedShares
-                                  ? ` · ${formatNumberFa(entry.requestedShares)} سهم`
-                                  : ''}
-                              </div>
-                              <div className="text-[11px] text-slate-500">
-                                {entry.preferredUnitTitle
-                                  ? `واحد: ${entry.preferredUnitTitle}`
-                                  : entry.preferredFloor
-                                    ? `طبقه ${toPersianDigits(entry.preferredFloor)}`
-                                    : entry.notes || 'بدون اولویت خاص'}
-                              </div>
-                            </td>
-                            <td className="px-4 py-3">
-                              <div className="text-slate-800">
-                                {entry.maxBudget
-                                  ? formatCurrencyValue(
-                                      entry.maxBudget,
-                                      selectedProject.currency
-                                    )
-                                  : 'سقف بودجه نامشخص'}
-                              </div>
-                              <div className="text-[11px] text-slate-500">
-                                {formatJalaliDisplay(entry.requestedDateJalali)}
-                              </div>
-                            </td>
-                            <td className="px-4 py-3">
-                              {entry.status === 'converted' ? (
-                                <span className="font-semibold text-emerald-800">
-                                  {WAITLIST_STATUS_LABELS[entry.status]}
-                                </span>
-                              ) : (
-                                <select
-                                  aria-label={`وضعیت ${entry.buyerName}`}
-                                  value={entry.status}
-                                  onChange={(e) =>
-                                    void handleChangeWaitlistStatus(
-                                      entry,
-                                      e.target.value as ProjectWaitlistStatus
-                                    )
-                                  }
-                                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 focus:border-sky-700 focus:outline-none"
-                                >
-                                  <option value="waiting">در صف انتظار</option>
-                                  <option value="contacted">تماس گرفته شد</option>
-                                  <option value="canceled">انصراف</option>
-                                </select>
-                              )}
-                            </td>
-                            <td className="px-4 py-3 text-left">
-                              <div className="flex items-center justify-end gap-2">
-                                {entry.status !== 'converted' &&
-                                  entry.status !== 'canceled' && (
+                {queueSection === 'buy' ? (
+                  <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900">
+                          صف خرید (لیست انتظار خریداران) «{selectedProject.name}»
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          ثبت متقاضیان خرید سهم یا واحد همراه با شماره تماس و تبدیل یک‌کلیکی به خرید قطعی
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label="فیلتر وضعیت لیست انتظار"
+                          value={waitlistFilter}
+                          onChange={(e) =>
+                            setWaitlistFilter(
+                              e.target.value as 'active' | 'all' | 'converted'
+                            )
+                          }
+                          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-sky-700 focus:outline-none"
+                        >
+                          <option value="active">در صف انتظار و تماس</option>
+                          <option value="converted">تبدیل‌شده به خرید</option>
+                          <option value="all">همه موارد</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => setWaitlistModalOpen(true)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          افزودن به صف خرید
+                        </button>
+                      </div>
+                    </div>
+
+                    {filteredWaitlist.length === 0 ? (
+                      <div className="p-10 text-center text-xs text-slate-500">
+                        در این بخش متقاضی خریدی ثبت نشده است.
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-right text-xs">
+                          <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                            <tr>
+                              <th className="px-4 py-3">متقاضی و تماس</th>
+                              <th className="px-4 py-3">درخواست</th>
+                              <th className="px-4 py-3">بودجه و تاریخ</th>
+                              <th className="px-4 py-3">وضعیت</th>
+                              <th className="px-4 py-3 text-left">اقدام</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 tabular-nums">
+                            {filteredWaitlist.map((entry) => (
+                              <tr key={entry.id} className="hover:bg-slate-50/70">
+                                <td className="px-4 py-3">
+                                  <div className="font-bold text-slate-900">
+                                    {entry.buyerName}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500" dir="ltr">
+                                    {toPersianDigits(entry.buyerPhone)}
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3">
+                                  <div className="font-semibold text-slate-800">
+                                    {entry.interestType === 'unit'
+                                      ? 'خرید واحد کامل'
+                                      : entry.interestType === 'share'
+                                        ? 'خرید سهم'
+                                        : 'سهم یا واحد'}
+                                    {entry.requestedShares
+                                      ? ` · ${formatNumberFa(entry.requestedShares)} سهم`
+                                      : ''}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    {entry.preferredUnitTitle
+                                      ? `واحد: ${entry.preferredUnitTitle}`
+                                      : entry.preferredFloor
+                                        ? `طبقه ${toPersianDigits(entry.preferredFloor)}`
+                                        : entry.notes || 'بدون اولویت خاص'}
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3">
+                                  <div className="text-slate-800">
+                                    {entry.maxBudget
+                                      ? formatCurrencyValue(
+                                          entry.maxBudget,
+                                          selectedProject.currency
+                                        )
+                                      : 'سقف بودجه نامشخص'}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    {formatJalaliDisplay(entry.requestedDateJalali)}
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3">
+                                  {entry.status === 'converted' ? (
+                                    <span className="font-semibold text-emerald-800">
+                                      {WAITLIST_STATUS_LABELS[entry.status]}
+                                    </span>
+                                  ) : (
+                                    <select
+                                      aria-label={`وضعیت ${entry.buyerName}`}
+                                      value={entry.status}
+                                      onChange={(e) =>
+                                        void handleChangeWaitlistStatus(
+                                          entry,
+                                          e.target.value as ProjectWaitlistStatus
+                                        )
+                                      }
+                                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 focus:border-sky-700 focus:outline-none"
+                                    >
+                                      <option value="waiting">در صف انتظار</option>
+                                      <option value="contacted">تماس گرفته شد</option>
+                                      <option value="canceled">انصراف</option>
+                                    </select>
+                                  )}
+                                </td>
+                                <td className="px-4 py-3 text-left">
+                                  <div className="flex items-center justify-end gap-2">
+                                    {entry.status !== 'converted' &&
+                                      entry.status !== 'canceled' && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setConvertingWaitlist(entry);
+                                            setOrderModalMode(
+                                              entry.interestType === 'unit'
+                                                ? 'unit'
+                                                : 'share'
+                                            );
+                                            setOrderModalUnitId(
+                                              entry.preferredUnitId
+                                            );
+                                            setOrderModalOpen(true);
+                                          }}
+                                          className="rounded-lg bg-emerald-700 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
+                                        >
+                                          تبدیل به خرید
+                                        </button>
+                                      )}
                                     <button
                                       type="button"
-                                      onClick={() => {
-                                        setConvertingWaitlist(entry);
-                                        setOrderModalMode(
-                                          entry.interestType === 'unit'
-                                            ? 'unit'
-                                            : 'share'
-                                        );
-                                        setOrderModalUnitId(
-                                          entry.preferredUnitId
-                                        );
-                                        setOrderModalOpen(true);
-                                      }}
-                                      className="rounded-lg bg-emerald-700 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
+                                      onClick={() =>
+                                        setConfirmState({
+                                          kind: 'delete_waitlist',
+                                          entry,
+                                        })
+                                      }
+                                      aria-label={`حذف ${entry.buyerName} از لیست انتظار`}
+                                      className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700"
                                     >
-                                      تبدیل به خرید
+                                      <Trash2 className="h-3.5 w-3.5" />
                                     </button>
-                                  )}
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setConfirmState({
-                                      kind: 'delete_waitlist',
-                                      entry,
-                                    })
-                                  }
-                                  aria-label={`حذف ${entry.buyerName} از لیست انتظار`}
-                                  className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900">
+                          صف فروش سهام و تعهد بازخرید «{selectedProject.name}»
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          مدیریت سهامدارانی که قصد فروش سهام خود را دارند، همراه با نرخ هر متر مربع، تاریخ تعهد بازخرید و هشدار سررسید
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label="فیلتر وضعیت صف فروش"
+                          value={sellQueueFilter}
+                          onChange={(e) =>
+                            setSellQueueFilter(
+                              e.target.value as 'active' | 'all' | 'sold'
+                            )
+                          }
+                          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-sky-700 focus:outline-none"
+                        >
+                          <option value="active">در صف فروش و تطبیق‌یافته</option>
+                          <option value="sold">فروخته‌شده / بازخرید</option>
+                          <option value="all">همه موارد</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingSellQueueEntry(null);
+                            setPrefillSellQueueOrder(null);
+                            setSellQueueModalOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-800"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          ثبت فروشنده در صف فروش
+                        </button>
+                      </div>
+                    </div>
+
+                    {filteredSellQueue.length === 0 ? (
+                      <div className="p-10 text-center text-xs text-slate-500">
+                        در این بخش فروشنده‌ای در صف فروش سهام ثبت نشده است.
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-right text-xs">
+                          <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                            <tr>
+                              <th className="px-4 py-3">فروشنده و تماس</th>
+                              <th className="px-4 py-3">سهام و واحد</th>
+                              <th className="px-4 py-3">قیمت پیشنهادی</th>
+                              <th className="px-4 py-3">تعهد بازخرید و هشدار</th>
+                              <th className="px-4 py-3">وضعیت</th>
+                              <th className="px-4 py-3 text-left">اقدام</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 tabular-nums">
+                            {filteredSellQueue.map((entry) => {
+                              const linkedUnit = entry.unitId
+                                ? projectUnits.find((u) => u.id === entry.unitId) ?? null
+                                : null;
+                              const areaPerShare = resolveAreaPerShare({
+                                unit: linkedUnit,
+                                projectAreaSqm: selectedProject.areaSqm,
+                                projectUsefulAreaSqm: selectedProject.usefulAreaSqm,
+                                totalShares: liveSelectedConfig.totalShares,
+                              });
+                              const computedTotal =
+                                entry.askingPricePerSqm && entry.askingPricePerSqm > 0
+                                  ? Math.round(
+                                      entry.askingPricePerSqm *
+                                        areaPerShare *
+                                        entry.sharesCount
+                                    )
+                                  : 0;
+                              const alarm = computeBuybackAlarmStatus({
+                                commitmentDateJalali: entry.commitmentDateJalali,
+                                alarmDaysBefore: entry.alarmDaysBefore,
+                              });
+
+                              return (
+                                <tr key={entry.id} className="hover:bg-slate-50/70">
+                                  <td className="px-4 py-3">
+                                    <div className="font-bold text-slate-900">
+                                      {entry.sellerName}
+                                    </div>
+                                    <div
+                                      className="text-[11px] text-slate-500"
+                                      dir="ltr"
+                                    >
+                                      {toPersianDigits(entry.sellerPhone)}
+                                    </div>
+                                  </td>
+                                  <td className="px-4 py-3">
+                                    <div className="font-semibold text-slate-800">
+                                      {formatNumberFa(entry.sharesCount)} سهم
+                                    </div>
+                                    <div className="text-[11px] text-slate-500">
+                                      {entry.unitTitle
+                                        ? `واحد: ${entry.unitTitle}`
+                                        : 'استخر سهام پروژه'}
+                                      {entry.sourceOrderId
+                                        ? ` · قرارداد #${toPersianDigits(entry.sourceOrderId)}`
+                                        : ''}
+                                    </div>
+                                    {entry.notes && (
+                                      <div className="mt-0.5 text-[10px] text-slate-500">
+                                        {entry.notes}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="px-4 py-3">
+                                    {entry.askingPricePerSqm > 0 ? (
+                                      <>
+                                        <div className="font-semibold text-slate-900">
+                                          متری:{' '}
+                                          {formatCurrencyValue(
+                                            entry.askingPricePerSqm,
+                                            selectedProject.currency
+                                          )}
+                                        </div>
+                                        {computedTotal > 0 && (
+                                          <div className="text-[11px] text-emerald-800">
+                                            کل:{' '}
+                                            {formatCurrencyValue(
+                                              computedTotal,
+                                              selectedProject.currency
+                                            )}
+                                          </div>
+                                        )}
+                                      </>
+                                    ) : (
+                                      <span className="text-slate-500">
+                                        توافقی / نامشخص
+                                      </span>
+                                    )}
+                                    <div className="text-[10px] text-slate-500">
+                                      درخواست:{' '}
+                                      {formatJalaliDisplay(entry.requestedDateJalali)}
+                                    </div>
+                                  </td>
+                                  <td className="px-4 py-3">
+                                    {alarm.hasCommitment ? (
+                                      <div className="space-y-1">
+                                        <div className="text-[11px] font-medium text-slate-700">
+                                          {formatJalaliDisplay(
+                                            entry.commitmentDateJalali
+                                          )}
+                                        </div>
+                                        <span
+                                          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                            alarm.state === 'overdue'
+                                              ? 'bg-red-100 text-red-800'
+                                              : alarm.state === 'due' ||
+                                                  alarm.state === 'alarm'
+                                                ? 'bg-amber-100 text-amber-900'
+                                                : 'bg-slate-100 text-slate-700'
+                                          }`}
+                                        >
+                                          {alarm.isUrgent ? (
+                                            <Bell className="h-3 w-3 shrink-0" />
+                                          ) : (
+                                            <Clock className="h-3 w-3 shrink-0" />
+                                          )}
+                                          {alarm.label}
+                                        </span>
+                                      </div>
+                                    ) : (
+                                      <span className="text-slate-400">
+                                        بدون تاریخ تعهد
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-4 py-3">
+                                    <select
+                                      aria-label={`وضعیت صف فروش ${entry.sellerName}`}
+                                      value={entry.status}
+                                      onChange={(e) =>
+                                        void handleChangeSellQueueStatus(
+                                          entry,
+                                          e.target.value as ProjectSellQueueStatus
+                                        )
+                                      }
+                                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 focus:border-sky-700 focus:outline-none"
+                                    >
+                                      {(
+                                        Object.keys(
+                                          SELL_QUEUE_STATUS_LABELS
+                                        ) as ProjectSellQueueStatus[]
+                                      ).map((st) => (
+                                        <option key={st} value={st}>
+                                          {SELL_QUEUE_STATUS_LABELS[st]}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </td>
+                                  <td className="px-4 py-3 text-left">
+                                    <div className="flex items-center justify-end gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setPrefillSellQueueOrder(null);
+                                          setEditingSellQueueEntry(entry);
+                                          setSellQueueModalOpen(true);
+                                        }}
+                                        aria-label={`ویرایش ${entry.sellerName} در صف فروش`}
+                                        className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                                      >
+                                        <Edit3 className="h-3.5 w-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setConfirmState({
+                                            kind: 'delete_sell_queue',
+                                            entry,
+                                          })
+                                        }
+                                        aria-label={`حذف ${entry.sellerName} از صف فروش`}
+                                        className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -2745,6 +3429,34 @@ export function ProjectSalesView() {
             onClose={() => setPaymentModalOrder(null)}
             onSave={handleUpdateOrderPayment}
           />
+          <EditSaleOrderModal
+            open={Boolean(editingOrder)}
+            project={selectedProject}
+            config={liveSelectedConfig}
+            order={editingOrder}
+            units={projectUnits}
+            buyers={buyers}
+            counterparties={mergedCounterparties}
+            onClose={() => setEditingOrder(null)}
+            onSave={handleEditOrderContract}
+          />
+          <SellQueueModal
+            open={sellQueueModalOpen}
+            project={selectedProject}
+            config={liveSelectedConfig}
+            units={projectUnits}
+            shareOrders={activeProjectShareOrders}
+            buyers={buyers}
+            counterparties={mergedCounterparties}
+            initialEntry={editingSellQueueEntry}
+            prefillOrder={prefillSellQueueOrder}
+            onClose={() => {
+              setSellQueueModalOpen(false);
+              setEditingSellQueueEntry(null);
+              setPrefillSellQueueOrder(null);
+            }}
+            onSave={handleSaveSellQueue}
+          />
         </>
       )}
 
@@ -2763,18 +3475,26 @@ export function ProjectSalesView() {
         title={
           confirmState?.kind === 'cancel_order'
             ? 'لغو قرارداد فروش'
-            : confirmState?.kind === 'delete_unit'
-              ? 'حذف واحد از فهرست فروش'
-              : 'حذف از لیست انتظار'
+            : confirmState?.kind === 'delete_order'
+              ? 'حذف کامل قرارداد فروش'
+              : confirmState?.kind === 'delete_unit'
+                ? 'حذف واحد از فهرست فروش'
+                : confirmState?.kind === 'delete_sell_queue'
+                  ? 'حذف از صف فروش سهام'
+                  : 'حذف از لیست انتظار'
         }
         description={
           confirmState?.kind === 'cancel_order'
-            ? `آیا مطمئن هستید قرارداد «${confirmState.order.buyerName}» لغو شود؟ سهام و واحد مرتبط مجدداً آزاد خواهند شد.`
-            : confirmState?.kind === 'delete_unit'
-              ? `آیا مطمئن هستید «${confirmState.unit.title}» حذف شود؟`
-              : confirmState?.kind === 'delete_waitlist'
-                ? `آیا مطمئن هستید درخواست «${confirmState.entry.buyerName}» از لیست انتظار حذف شود؟`
-                : ''
+            ? `آیا مطمئن هستید قرارداد «${confirmState.order.buyerName}» لغو شود؟ همه چک‌های مرتبط حذف، مبالغ دریافتی برگشت داده شده و سهام/واحد مرتبط آزاد خواهند شد.`
+            : confirmState?.kind === 'delete_order'
+              ? `آیا مطمئن هستید قرارداد «${confirmState.order.buyerName}» به‌طور کامل حذف شود؟ همه چک‌های مرتبط نیز از خزانه‌داری حذف و موجودی اصلاح می‌شود.`
+              : confirmState?.kind === 'delete_unit'
+                ? `آیا مطمئن هستید «${confirmState.unit.title}» حذف شود؟`
+                : confirmState?.kind === 'delete_sell_queue'
+                  ? `آیا مطمئن هستید درخواست «${confirmState.entry.sellerName}» از صف فروش سهام حذف شود؟`
+                  : confirmState?.kind === 'delete_waitlist'
+                    ? `آیا مطمئن هستید درخواست «${confirmState.entry.buyerName}» از لیست انتظار حذف شود؟`
+                    : ''
         }
         confirmLabel={
           confirmState?.kind === 'cancel_order' ? 'لغو قرارداد' : 'حذف'

@@ -23,6 +23,10 @@ export interface TreasuryCheckDoc {
   status: CheckStatus;
   transferredTo: string;
   description: string;
+  alarmDaysBefore?: number;
+  linkedOrderId?: number | null;
+  linkedStepId?: number | null;
+  sourceType?: 'manual' | 'project_sale_step';
   createdAt: Date;
   updatedAt: Date;
 }
@@ -59,6 +63,14 @@ const TreasuryCheckSchema = new Schema<TreasuryCheckDoc>(
     },
     transferredTo: { type: String, default: '', trim: true },
     description: { type: String, default: '', trim: true },
+    alarmDaysBefore: { type: Number, default: 14 },
+    linkedOrderId: { type: Number, default: null, index: true },
+    linkedStepId: { type: Number, default: null },
+    sourceType: {
+      type: String,
+      enum: ['manual', 'project_sale_step'],
+      default: 'manual',
+    },
   },
   { timestamps: true, versionKey: false }
 );

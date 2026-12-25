@@ -6,6 +6,7 @@ import {
 } from '../../../../db/executiveAssistantRepo';
 import { getCentralAiToolCatalog } from '../../../../lib/aiTools/registry';
 import { ensureDailyReviewOncePerDay } from '../../../../lib/executiveAssistantEngine';
+import { syncTreasuryCheckAlarmsForBuilder } from '../../../../lib/treasuryCheckAlerts';
 import {
   handleRouteError,
   parsePositiveIntId,
@@ -17,13 +18,16 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   const { auth, response } = await requireAuth(request, {
-    anyOfSections: ['build_process'],
+    anyOfSections: ['build_process', 'treasury'],
   });
   if (response || !auth) return response!;
 
   try {
-    // Non-blocking daily check for active projects (runs at most once per Jalali day per builder)
-    void ensureDailyReviewOncePerDay(auth.dbUserId);
+    // Non-blocking daily check for active projects & pending Treasury checks
+    if (auth.allowedSections.includes('build_process')) {
+      void ensureDailyReviewOncePerDay(auth.dbUserId);
+    }
+    void syncTreasuryCheckAlarmsForBuilder(auth.dbUserId).catch(() => {});
 
     const projectIdParam = request.nextUrl.searchParams.get('projectId');
     const projectId = projectIdParam ? parsePositiveIntId(projectIdParam) : null;

@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { CheckCircle2, Clock, Plus, Sparkles, Trash2 } from 'lucide-react';
 import type {
+  PaymentMethod,
   ProjectCurrency,
   ProjectSalePaymentStep,
   ProjectSalePaymentStepStatus,
@@ -26,6 +27,9 @@ export interface DraftPaymentStepRow {
   paidDateJalali: string;
   paidAmount: string;
   notes: string;
+  paymentMethod: PaymentMethod;
+  checkNumber: string;
+  linkedCheckId: number | null;
 }
 
 export function stepsToDraftRows(
@@ -44,6 +48,16 @@ export function stepsToDraftRows(
         ? formatNumericInputWithCommas(String(s.paidAmount || s.amount || 0))
         : '',
     notes: s.notes ?? '',
+    paymentMethod:
+      s.paymentMethod === 'cash' ||
+      s.paymentMethod === 'bank_transfer' ||
+      s.paymentMethod === 'check'
+        ? s.paymentMethod
+        : s.status === 'pending'
+          ? 'check'
+          : 'bank_transfer',
+    checkNumber: s.checkNumber ?? '',
+    linkedCheckId: typeof s.linkedCheckId === 'number' ? s.linkedCheckId : null,
   }));
 }
 
@@ -96,6 +110,9 @@ export function parseDraftRowsToSteps(
           : '',
       paidAmount: paidAmt,
       notes: r.notes.trim(),
+      paymentMethod: r.paymentMethod,
+      checkNumber: r.paymentMethod === 'check' ? normalizeDigits(r.checkNumber.trim()) : '',
+      linkedCheckId: r.linkedCheckId ?? null,
     });
   }
   return { steps: result };
@@ -190,6 +207,9 @@ export function PaymentStepsEditor({
         paidDateJalali: '',
         paidAmount: '',
         notes: '',
+        paymentMethod: 'check',
+        checkNumber: '',
+        linkedCheckId: null,
       },
     ]);
   };
@@ -455,6 +475,62 @@ export function PaymentStepsEditor({
                     className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none"
                   />
                 </div>
+              </div>
+
+              <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+                <div className="sm:col-span-4">
+                  <label className="block text-[11px] font-medium text-slate-600">
+                    روش پرداخت مرحله
+                  </label>
+                  <select
+                    value={row.paymentMethod}
+                    onChange={(e) => {
+                      const nextMethod = e.target.value as PaymentMethod;
+                      const next = [...rows];
+                      next[idx] = { ...row, paymentMethod: nextMethod };
+                      onChange(next);
+                    }}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-sky-700 focus:outline-none"
+                  >
+                    <option value="check">چک (ثبت خودکار در خزانه‌داری)</option>
+                    <option value="bank_transfer">حواله بانکی</option>
+                    <option value="cash">نقدی</option>
+                  </select>
+                </div>
+
+                {row.paymentMethod === 'check' && (
+                  <div className="sm:col-span-8 flex flex-wrap items-end gap-2">
+                    <div className="flex-1 min-w-[160px]">
+                      <label className="block text-[11px] font-medium text-slate-600">
+                        شماره چک (اختیاری — در صورت خالی بودن خودکار ساخته می‌شود)
+                      </label>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={row.checkNumber}
+                        onChange={(e) => {
+                          const next = [...rows];
+                          next[idx] = {
+                            ...row,
+                            checkNumber: normalizeDigits(e.target.value),
+                          };
+                          onChange(next);
+                        }}
+                        placeholder="مثال: 123456"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 tabular-nums focus:border-sky-700 focus:outline-none"
+                      />
+                    </div>
+                    {row.linkedCheckId ? (
+                      <span className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-[11px] font-semibold text-sky-900 whitespace-nowrap">
+                        متصل به چک خزانه #{toPersianDigits(row.linkedCheckId)}
+                      </span>
+                    ) : (
+                      <span className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[10px] font-medium text-amber-900 whitespace-nowrap">
+                        پس از ثبت قرارداد در خزانه‌داری ثبت می‌شود
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
               {isPaid && (

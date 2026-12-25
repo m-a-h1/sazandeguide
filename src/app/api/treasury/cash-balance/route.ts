@@ -55,10 +55,13 @@ export async function PATCH(request: NextRequest) {
       bankAccountId = parsedId;
     }
 
+    const note = typeof body.note === 'string' ? body.note.slice(0, 200) : '';
     const result = await updateBuilderCashBalance(auth.dbUserId, {
       mode,
       amount,
       bankAccountId,
+      actorName: auth.displayName || auth.username || '',
+      note,
     });
     return NextResponse.json(result);
   } catch (error) {

@@ -6,8 +6,11 @@ import {
   buildSupplierSummaries,
   buildUpcomingObligations,
   computeCheckAccountAdjustments,
+  computeCheckAlarmStatus,
   computeCheckCashBalanceDelta,
   computeInvoiceSummary,
+  DEFAULT_ISSUED_CHECK_ALARM_DAYS,
+  findRemovedLinkedCheckIds,
   validateCheckInput,
   validateInvoiceInput,
   validateInvoicePaymentInput,
@@ -464,3 +467,155 @@ test('buildUpcomingObligations groups checks & invoice balances into timeframes 
   assert.equal(electro.totalPaidOnInvoices, 50_000_000);
   assert.equal(electro.totalRemainingOnInvoices, 100_000_000);
 });
+
+test('computeCheckAlarmStatus enforces lead time for issued checks and due-date-only alarms for received checks', () => {
+  const today = '1405/09/10';
+  const baseCheck: TreasuryCheck = {
+    id: 1,
+    userId: 1,
+    direction: 'issued',
+    checkNumber: '501',
+    sayadId: '',
+    bankName: 'ملت',
+    branch: '',
+    bankAccountId: 1,
+    bankAccountName: 'جاری ملت',
+    amount: 100_000_000,
+    issueDateJalali: '1405/08/01',
+    dueDateJalali: '1405/09/24', // +14 days (exact default alarm boundary)
+    settlementDateJalali: '',
+    partyId: null,
+    partyName: 'فولاد',
+    projectId: null,
+    projectName: '',
+    categoryName: '',
+    status: 'pending',
+    transferredTo: '',
+    description: '',
+  };
+
+  // Issued check at default 14-day threshold -> alarm, not yet needing balance confirmation
+  const issuedBoundary = computeCheckAlarmStatus(baseCheck, today);
+  assert.equal(issuedBoundary.alarmDaysBefore, DEFAULT_ISSUED_CHECK_ALARM_DAYS);
+  assert.equal(issuedBoundary.state, 'alarm');
+  assert.equal(issuedBoundary.isAlarm, true);
+  assert.equal(issuedBoundary.needsConfirmation, false);
+
+  // Issued check 15 days out -> upcoming (no alarm)
+  const issuedUpcoming = computeCheckAlarmStatus(
+    { ...baseCheck, dueDateJalali: '1405/09/25' },
+    today
+  );
+  assert.equal(issuedUpcoming.state, 'upcoming');
+  assert.equal(issuedUpcoming.isAlarm, false);
+
+  // Issued check with custom 30-day lead time -> alarm at 25 days out
+  const issuedCustom = computeCheckAlarmStatus(
+    { ...baseCheck, alarmDaysBefore: 30, dueDateJalali: '1405/10/05' },
+    today
+  );
+  assert.equal(issuedCustom.alarmDaysBefore, 30);
+  assert.equal(issuedCustom.state, 'alarm');
+  assert.equal(issuedCustom.isAlarm, true);
+
+  // Received check ignores lead time and stays upcoming even 1 day before due
+  const receivedTomorrow = computeCheckAlarmStatus(
+    {
+      ...baseCheck,
+      direction: 'received',
+      alarmDaysBefore: 14,
+      dueDateJalali: '1405/09/11',
+    },
+    today
+  );
+  assert.equal(receivedTomorrow.alarmDaysBefore, 0);
+  assert.equal(receivedTomorrow.state, 'upcoming');
+  assert.equal(receivedTomorrow.isAlarm, false);
+  assert.equal(receivedTomorrow.needsConfirmation, false);
+
+  // Received check on due date -> due + alarm + needsConfirmation
+  const receivedDue = computeCheckAlarmStatus(
+    { ...baseCheck, direction: 'received', dueDateJalali: today },
+    today
+  );
+  assert.equal(receivedDue.state, 'due');
+  assert.equal(receivedDue.isAlarm, true);
+  assert.equal(receivedDue.needsConfirmation, true);
+
+  // Received check overdue -> overdue + needsConfirmation
+  const receivedOverdue = computeCheckAlarmStatus(
+    { ...baseCheck, direction: 'received', dueDateJalali: '1405/09/07' },
+    today
+  );
+  assert.equal(receivedOverdue.state, 'overdue');
+  assert.equal(receivedOverdue.isAlarm, true);
+  assert.equal(receivedOverdue.needsConfirmation, true);
+
+  // Cleared or canceled check -> no alarm
+  const clearedCheck = computeCheckAlarmStatus(
+    { ...baseCheck, status: 'cleared', dueDateJalali: '1405/09/01' },
+    today
+  );
+  assert.equal(clearedCheck.state, 'none');
+  assert.equal(clearedCheck.isAlarm, false);
+  assert.equal(clearedCheck.needsConfirmation, false);
+});
+
+test('validateCheckInput validates alarmDaysBefore and linked sale step metadata', () => {
+  const issuedDefault = validateCheckInput({
+    direction: 'issued',
+    checkNumber: '9001',
+    amount: 50_000_000,
+    issueDateJalali: '1405/09/01',
+    dueDateJalali: '1405/10/01',
+    partyName: 'پیمانکار',
+    status: 'pending',
+  });
+  assert.equal(issuedDefault.valid, true);
+  assert.equal(issuedDefault.data?.alarmDaysBefore, DEFAULT_ISSUED_CHECK_ALARM_DAYS);
+  assert.equal(issuedDefault.data?.sourceType, 'manual');
+
+  const issuedInvalidLead = validateCheckInput({
+    direction: 'issued',
+    checkNumber: '9002',
+    amount: 50_000_000,
+    issueDateJalali: '1405/09/01',
+    dueDateJalali: '1405/10/01',
+    partyName: 'پیمانکار',
+    status: 'pending',
+    alarmDaysBefore: 400,
+  });
+  assert.equal(issuedInvalidLead.valid, false);
+
+  const linkedReceived = validateCheckInput({
+    direction: 'received',
+    checkNumber: 'S-12-2',
+    amount: 200_000_000,
+    issueDateJalali: '1405/09/01',
+    dueDateJalali: '1405/10/01',
+    partyName: 'خریدار',
+    status: 'pending',
+    alarmDaysBefore: 20,
+    linkedOrderId: 12,
+    linkedStepId: 2,
+    sourceType: 'project_sale_step',
+  });
+  assert.equal(linkedReceived.valid, true);
+  assert.equal(linkedReceived.data?.alarmDaysBefore, 0);
+  assert.equal(linkedReceived.data?.linkedOrderId, 12);
+  assert.equal(linkedReceived.data?.linkedStepId, 2);
+  assert.equal(linkedReceived.data?.sourceType, 'project_sale_step');
+});
+
+test('findRemovedLinkedCheckIds identifies checks to delete on contract delete, cancel, or edit', () => {
+  // Delete or cancel contract -> keep none -> delete all unique positive IDs
+  assert.deepEqual(findRemovedLinkedCheckIds([10, 11, 10, 0, -1], []), [10, 11]);
+
+  // Edit removes check #11 and switches check #12 to bank transfer -> keep only #10
+  assert.deepEqual(findRemovedLinkedCheckIds([10, 11, 12], [10]), [11, 12]);
+
+  // All checks retained -> nothing removed
+  assert.deepEqual(findRemovedLinkedCheckIds([10, 12], [10, 12, 99]), []);
+});
+
+

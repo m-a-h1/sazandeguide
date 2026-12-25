@@ -11,13 +11,16 @@ import {
   parsePositiveIntId,
   requireAuth,
 } from '../../../../../lib/serverAuth';
+import { applyTreasuryCheckClearDecision } from '../../../../../lib/treasuryCheckAlerts';
+import { AssistantInboxMessageModel } from '../../../../../models/AssistantInboxMessage';
+import { isActorAdminOrAccountant } from '../../../../../utils/rbac';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
   const { auth, response } = await requireAuth(request, {
-    anyOfSections: ['build_process'],
+    anyOfSections: ['build_process', 'treasury'],
   });
   if (response || !auth) return response!;
 
@@ -43,6 +46,76 @@ export async function POST(request: NextRequest) {
       auth.actorType === 'team_user' ? 'team_user' : 'builder_admin';
     const recipientActorId =
       auth.actorType === 'team_user' ? auth.actorId : auth.dbUserId;
+
+    const existingMsg = await AssistantInboxMessageModel.findOne({
+      id: messageId,
+      builderId: auth.dbUserId,
+      recipientActorType,
+      recipientActorId,
+    }).lean();
+
+    if (!existingMsg) {
+      return NextResponse.json(
+        { error: 'درخواست تأیید یافت نشد.' },
+        { status: 404 }
+      );
+    }
+
+    const payload = existingMsg.approvalPayload as Record<string, unknown> | null;
+    if (payload?.actionType === 'treasury_check_clear') {
+      const allowed = isActorAdminOrAccountant({
+        actorType: auth.actorType,
+        isWorkspaceAdmin: auth.isWorkspaceAdmin,
+        allowedSections: auth.allowedSections,
+        jobTitle: auth.jobTitle,
+      });
+      if (!allowed) {
+        return NextResponse.json(
+          { error: 'فقط مدیر مجموعه یا حسابدار مجاز به تأیید وصول چک هستند.' },
+          { status: 403 }
+        );
+      }
+
+      const checkId = Number(payload.checkId);
+      if (!Number.isInteger(checkId) || checkId <= 0) {
+        return NextResponse.json(
+          { error: 'شناسه چک در پیام تأیید نامعتبر است.' },
+          { status: 400 }
+        );
+      }
+
+      const checkResult = await applyTreasuryCheckClearDecision({
+        builderId: auth.dbUserId,
+        checkId,
+        decision,
+        actorName: auth.displayName || auth.username || 'مدیر',
+        evidenceNote,
+      });
+      if (!checkResult.ok) {
+        return NextResponse.json(
+          { error: checkResult.error || 'به‌روزرسانی وضعیت چک انجام نشد.' },
+          { status: 400 }
+        );
+      }
+
+      const inbox = await listInboxMessagesForActor({
+        builderId: auth.dbUserId,
+        recipientActorType,
+        recipientActorId,
+        limit: 60,
+      });
+      const refreshedMsg =
+        inbox.messages.find((m) => m.id === messageId) ?? existingMsg;
+
+      return NextResponse.json({
+        ok: true,
+        message: refreshedMsg,
+        unreadCount: inbox.unreadCount,
+        treasuryUpdated: decision === 'approved',
+        cashBalance: checkResult.cashBalance,
+        check: checkResult.check,
+      });
+    }
 
     const updatedMsg = await updateInboxApprovalStatus({
       builderId: auth.dbUserId,

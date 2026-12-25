@@ -70,6 +70,10 @@ export interface CheckFormPayload {
   status: CheckStatus;
   transferredTo: string;
   description: string;
+  alarmDaysBefore?: number;
+  linkedOrderId?: number | null;
+  linkedStepId?: number | null;
+  sourceType?: 'manual' | 'project_sale_step';
 }
 
 export interface InvoiceFormPayload {
@@ -515,6 +519,34 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
     };
   }, [authLoading, user, authFetch]);
+
+  useEffect(() => {
+    if (!user || user.role !== 'builder') return;
+    const handleTreasurySync = () => {
+      authFetch('/api/treasury/checks')
+        .then(async (res) => {
+          if (!res.ok) return null;
+          return res.json();
+        })
+        .then((data) => {
+          if (!data) return;
+          if (typeof data.cashBalance === 'number') {
+            setCashBalance(data.cashBalance);
+          }
+          if (Array.isArray(data.bankAccounts)) {
+            setBankAccounts(data.bankAccounts);
+          }
+          if (Array.isArray(data.checks)) {
+            setChecks(data.checks);
+          }
+        })
+        .catch(() => {});
+    };
+    window.addEventListener('treasury:sync', handleTreasurySync);
+    return () => {
+      window.removeEventListener('treasury:sync', handleTreasurySync);
+    };
+  }, [user, authFetch]);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId) ?? null,

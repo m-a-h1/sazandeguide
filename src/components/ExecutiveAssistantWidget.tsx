@@ -65,6 +65,7 @@ interface InboxMessage {
   dueDateJalali: string;
   activityKey: string;
   approvalStatus: 'none' | 'pending' | 'approved' | 'rejected';
+  approvalPayload?: Record<string, unknown> | null;
   resolutionStatus?: InboxResolutionStatus;
   resolutionNote?: string;
   resolvedAt?: string | null;
@@ -575,14 +576,24 @@ export function ExecutiveAssistantWidget({
         flash('err', data.error || 'ثبت تصمیم ناموفق بود.');
         return;
       }
+      const isCheckClear =
+        (msg.approvalPayload as Record<string, unknown> | null | undefined)
+          ?.actionType === 'treasury_check_clear';
       flash(
         'ok',
-        decision === 'approved'
-          ? 'تأیید صریح ثبت شد.'
-          : 'درخواست رد و فعالیت در وضعیت مسدود قرار گرفت.'
+        isCheckClear
+          ? decision === 'approved'
+            ? 'چک تأیید و پاس شد؛ موجودی کل خزانه به‌روزرسانی گردید.'
+            : 'درخواست رد شد و تغییری در موجودی اعمال نگردید.'
+          : decision === 'approved'
+            ? 'تأیید صریح ثبت شد.'
+            : 'درخواست رد و فعالیت در وضعیت مسدود قرار گرفت.'
       );
       await fetchStatus();
       emitAssistantSync(msg.projectId ?? effectiveProjectId);
+      if (isCheckClear) {
+        window.dispatchEvent(new CustomEvent('treasury:sync'));
+      }
     } finally {
       setActionBusy(null);
     }
@@ -1250,7 +1261,14 @@ export function ExecutiveAssistantWidget({
                                 className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-emerald-700 px-2 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
                               >
                                 <Check className="h-3.5 w-3.5" />
-                                تأیید صریح
+                                {(
+                                  msg.approvalPayload as
+                                    | Record<string, unknown>
+                                    | null
+                                    | undefined
+                                )?.actionType === 'treasury_check_clear'
+                                  ? 'تأیید و اعمال در موجودی'
+                                  : 'تأیید صریح'}
                               </button>
                               <button
                                 type="button"
@@ -1261,7 +1279,14 @@ export function ExecutiveAssistantWidget({
                                 className="inline-flex flex-1 items-center justify-center gap-1 rounded-md border border-red-300 bg-red-50 px-2 py-1.5 text-[11px] font-bold text-red-800 hover:bg-red-100 disabled:opacity-50"
                               >
                                 <X className="h-3.5 w-3.5" />
-                                رد درخواست
+                                {(
+                                  msg.approvalPayload as
+                                    | Record<string, unknown>
+                                    | null
+                                    | undefined
+                                )?.actionType === 'treasury_check_clear'
+                                  ? 'رد (بدون تغییر موجودی)'
+                                  : 'رد درخواست'}
                               </button>
                             </div>
                           </div>
@@ -1270,13 +1295,27 @@ export function ExecutiveAssistantWidget({
                         {msg.approvalStatus === 'approved' && (
                           <div className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800">
                             <ShieldCheck className="h-3.5 w-3.5" />
-                            تأیید‌شده توسط مدیر
+                            {(
+                              msg.approvalPayload as
+                                | Record<string, unknown>
+                                | null
+                                | undefined
+                            )?.actionType === 'treasury_check_clear'
+                              ? 'تأیید‌شده و اعمال در موجودی خزانه'
+                              : 'تأیید‌شده توسط مدیر'}
                           </div>
                         )}
                         {msg.approvalStatus === 'rejected' && (
                           <div className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-red-800">
                             <AlertTriangle className="h-3.5 w-3.5" />
-                            رد‌شده توسط مدیر
+                            {(
+                              msg.approvalPayload as
+                                | Record<string, unknown>
+                                | null
+                                | undefined
+                            )?.actionType === 'treasury_check_clear'
+                              ? 'رد‌شده (بدون تغییر در موجودی)'
+                              : 'رد‌شده توسط مدیر'}
                           </div>
                         )}
 

@@ -331,6 +331,10 @@ export interface TreasuryCheck {
   status: CheckStatus;
   transferredTo: string;
   description: string;
+  alarmDaysBefore?: number;
+  linkedOrderId?: number | null;
+  linkedStepId?: number | null;
+  sourceType?: 'manual' | 'project_sale_step';
   createdAt?: string;
   updatedAt?: string;
 }
@@ -750,6 +754,9 @@ export interface ProjectSalePaymentStep {
   bankAccountName?: string;
   treasuryTransactionId?: number | null;
   treasurySyncedAmount?: number;
+  paymentMethod?: PaymentMethod;
+  checkNumber?: string;
+  linkedCheckId?: number | null;
 }
 
 export interface ProjectSaleOrder {
@@ -774,6 +781,8 @@ export interface ProjectSaleOrder {
   treasurySyncedAmount?: number;
   treasuryTransactionId?: number | null;
   saleDateJalali: string;
+  buybackCommitmentDateJalali?: string;
+  buybackAlarmDaysBefore?: number;
   status: ProjectSaleOrderStatus;
   notes: string;
   createdAt?: string;
@@ -802,6 +811,34 @@ export interface ProjectWaitlistEntry {
   maxBudget: number | null;
   status: ProjectWaitlistStatus;
   convertedOrderId: number | null;
+  requestedDateJalali: string;
+  notes: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type ProjectSellQueueStatus =
+  | 'waiting'
+  | 'matched'
+  | 'sold'
+  | 'canceled';
+
+export interface ProjectSellQueueEntry {
+  id: number;
+  builderId: number;
+  projectId: number;
+  sellerId: number;
+  sellerName: string;
+  sellerPhone: string;
+  sourceOrderId: number | null;
+  unitId: number | null;
+  unitTitle: string;
+  sharesCount: number;
+  askingPricePerSqm: number;
+  askingTotalPrice: number;
+  commitmentDateJalali: string;
+  alarmDaysBefore: number;
+  status: ProjectSellQueueStatus;
   requestedDateJalali: string;
   notes: string;
   createdAt?: string;
@@ -906,6 +943,7 @@ export interface ProjectSalesWorkspacePayload {
   counterpartyCategories?: CounterpartyCategory[];
   orders: ProjectSaleOrder[];
   waitlist: ProjectWaitlistEntry[];
+  sellQueue?: ProjectSellQueueEntry[];
   latestVersions?: PricingVersion[];
 }
 
@@ -929,6 +967,39 @@ export interface TreasuryTransaction {
   description: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export type BalanceLogSource =
+  | 'project_sale'
+  | 'project_sale_reversal'
+  | 'check_cleared'
+  | 'check_reversed'
+  | 'invoice_payment'
+  | 'invoice_reversal'
+  | 'manual_set'
+  | 'manual_adjust'
+  | 'bank_account_create'
+  | 'bank_account_update'
+  | 'bank_account_delete';
+
+export interface BalanceLogEntry {
+  id: number;
+  userId: number;
+  source: BalanceLogSource;
+  delta: number;
+  previousBalance: number;
+  newBalance: number;
+  bankAccountId: number | null;
+  bankAccountName: string;
+  referenceType: 'order' | 'check' | 'invoice' | 'account' | 'manual' | null;
+  referenceId: number | null;
+  projectId: number | null;
+  projectName: string;
+  partyName: string;
+  actorName: string;
+  description: string;
+  dateJalali: string;
+  createdAt?: string;
 }
 
 export type DecisionTargetType = 'portfolio' | 'project' | 'property_asset';

@@ -1,6 +1,7 @@
 import { connectToDatabase, DatabaseConfigError } from '../lib/mongodb';
 import { deleteTreasuryImageFromS3 } from '../lib/projectImages';
 import { BankAccountModel, type BankAccountDoc } from '../models/BankAccount';
+import { BalanceLogModel, type BalanceLogDoc } from '../models/BalanceLog';
 import { BuilderModel } from '../models/Builder';
 import { getNextSequence } from '../models/Counter';
 import { CounterpartyModel } from '../models/Counterparty';
@@ -20,6 +21,8 @@ import {
   type TreasuryTransactionSourceType,
 } from '../models/TreasuryTransaction';
 import type {
+  BalanceLogEntry,
+  BalanceLogSource,
   BankAccount,
   ExpenseImageAttachment,
   InvoicePayment,
@@ -28,6 +31,8 @@ import type {
   TreasuryInvoice,
   TreasuryTransaction,
 } from '../types/app';
+import { computeBalanceDeltaSnapshot } from '../utils/balanceLog';
+import { getTodayJalali } from '../utils/jalali';
 import {
   computeTotalBankBalance,
   formatBankAccountLabel,
@@ -35,6 +40,7 @@ import {
 } from '../utils/counterparties';
 import {
   computeCheckAccountAdjustments,
+  resolveCheckAlarmDaysBefore,
   type ValidatedCheckInput,
   type ValidatedInvoiceInput,
   type ValidatedInvoicePaymentInput,
@@ -108,6 +114,13 @@ function serializeCheck(doc: TreasuryCheckDoc): TreasuryCheck {
     status: doc.status,
     transferredTo: doc.transferredTo ?? '',
     description: doc.description ?? '',
+    alarmDaysBefore: resolveCheckAlarmDaysBefore(
+      doc.direction,
+      doc.alarmDaysBefore
+    ),
+    linkedOrderId: typeof doc.linkedOrderId === 'number' ? doc.linkedOrderId : null,
+    linkedStepId: typeof doc.linkedStepId === 'number' ? doc.linkedStepId : null,
+    sourceType: doc.sourceType === 'project_sale_step' ? 'project_sale_step' : 'manual',
     createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : undefined,
     updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : undefined,
   };
@@ -261,6 +274,124 @@ async function adjustLegacyBuilderCash(
   return typeof updated?.cashBalance === 'number' ? updated.cashBalance : 0;
 }
 
+async function getBuilderCurrentCashBalance(userId: number): Promise<number> {
+  const accounts = await BankAccountModel.find({ userId })
+    .select({ balance: 1 })
+    .lean();
+  if (accounts.length > 0) {
+    return accounts.reduce(
+      (sum, acc) => sum + (typeof acc.balance === 'number' ? acc.balance : 0),
+      0
+    );
+  }
+  const builder = await BuilderModel.findOne({ id: userId })
+    .select({ cashBalance: 1 })
+    .lean();
+  return typeof builder?.cashBalance === 'number' &&
+    Number.isFinite(builder.cashBalance)
+    ? builder.cashBalance
+    : 0;
+}
+
+function serializeBalanceLog(doc: BalanceLogDoc): BalanceLogEntry {
+  return {
+    id: doc.id,
+    userId: doc.userId,
+    source: doc.source,
+    delta: doc.delta,
+    previousBalance: doc.previousBalance,
+    newBalance: doc.newBalance,
+    bankAccountId: doc.bankAccountId ?? null,
+    bankAccountName: doc.bankAccountName ?? '',
+    referenceType: doc.referenceType ?? null,
+    referenceId: doc.referenceId ?? null,
+    projectId: doc.projectId ?? null,
+    projectName: doc.projectName ?? '',
+    partyName: doc.partyName ?? '',
+    actorName: doc.actorName ?? '',
+    description: doc.description ?? '',
+    dateJalali: doc.dateJalali,
+    createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : undefined,
+  };
+}
+
+async function recordBalanceLog(params: {
+  userId: number;
+  source: BalanceLogSource;
+  previousBalance: number;
+  newBalance: number;
+  bankAccountId?: number | null;
+  bankAccountName?: string;
+  referenceType?: 'order' | 'check' | 'invoice' | 'account' | 'manual' | null;
+  referenceId?: number | null;
+  projectId?: number | null;
+  projectName?: string;
+  partyName?: string;
+  actorName?: string;
+  description: string;
+  dateJalali?: string;
+}): Promise<BalanceLogEntry | null> {
+  const snap = computeBalanceDeltaSnapshot(
+    params.previousBalance,
+    params.newBalance
+  );
+  if (!snap.hasChange) return null;
+  try {
+    const id = await getNextSequence('balanceLogs');
+    const created = await BalanceLogModel.create({
+      id,
+      userId: params.userId,
+      source: params.source,
+      delta: snap.delta,
+      previousBalance: snap.previousBalance,
+      newBalance: snap.newBalance,
+      bankAccountId: params.bankAccountId ?? null,
+      bankAccountName: params.bankAccountName ?? '',
+      referenceType: params.referenceType ?? null,
+      referenceId: params.referenceId ?? null,
+      projectId: params.projectId ?? null,
+      projectName: params.projectName ?? '',
+      partyName: params.partyName ?? '',
+      actorName: params.actorName ?? '',
+      description: params.description.slice(0, 350),
+      dateJalali: params.dateJalali || getTodayJalali(),
+    });
+    return serializeBalanceLog(created.toObject());
+  } catch (err) {
+    console.error('[recordBalanceLog] failed:', err);
+    return null;
+  }
+}
+
+export async function listBalanceLogsForUser(
+  userId: number,
+  options?: {
+    source?: BalanceLogSource;
+    bankAccountId?: number;
+    limit?: number;
+  }
+): Promise<BalanceLogEntry[]> {
+  try {
+    await connectToDatabase();
+    const query: Record<string, unknown> = { userId };
+    if (options?.source) query.source = options.source;
+    if (
+      typeof options?.bankAccountId === 'number' &&
+      options.bankAccountId > 0
+    ) {
+      query.bankAccountId = options.bankAccountId;
+    }
+    const maxLimit = Math.min(Math.max(options?.limit ?? 250, 1), 500);
+    const docs = await BalanceLogModel.find(query)
+      .sort({ id: -1 })
+      .limit(maxLimit)
+      .lean();
+    return docs.map(serializeBalanceLog);
+  } catch (error) {
+    throw sanitizeDbError('listBalanceLogsForUser', error);
+  }
+}
+
 export async function getTreasuryDataForUser(userId: number): Promise<{
   cashBalance: number;
   bankAccounts: BankAccount[];
@@ -375,7 +506,19 @@ export async function createBankAccount(
       description: input.description,
     });
 
+    const previousBalance = await getBuilderCurrentCashBalance(userId);
     const synced = await syncBuilderCashFromBankAccounts(userId);
+    await recordBalanceLog({
+      userId,
+      source: 'bank_account_create',
+      previousBalance,
+      newBalance: synced.cashBalance,
+      bankAccountId: created.id,
+      bankAccountName: formatBankAccountLabel(created.toObject()),
+      referenceType: 'account',
+      referenceId: created.id,
+      description: `ایجاد حساب بانکی «${input.title}» با موجودی اولیه`,
+    });
     return {
       bankAccount: serializeBankAccount(created.toObject()),
       bankAccounts: synced.bankAccounts,
@@ -405,6 +548,7 @@ export async function updateBankAccount(
       throw new TreasuryNotFoundError('حساب بانکی مورد نظر یافت نشد.');
     }
 
+    const previousBalance = await getBuilderCurrentCashBalance(userId);
     const updated = await BankAccountModel.findOneAndUpdate(
       { id: accountId, userId },
       {
@@ -443,6 +587,17 @@ export async function updateBankAccount(
     }
 
     const synced = await syncBuilderCashFromBankAccounts(userId);
+    await recordBalanceLog({
+      userId,
+      source: 'bank_account_update',
+      previousBalance,
+      newBalance: synced.cashBalance,
+      bankAccountId: accountId,
+      bankAccountName: nextLabel,
+      referenceType: 'account',
+      referenceId: accountId,
+      description: `ویرایش موجودی حساب بانکی «${input.title}»`,
+    });
     return {
       bankAccount: serializeBankAccount(updated),
       bankAccounts: synced.bankAccounts,
@@ -471,6 +626,7 @@ export async function deleteBankAccount(
       throw new TreasuryNotFoundError('حساب بانکی مورد نظر یافت نشد.');
     }
 
+    const previousBalance = await getBuilderCurrentCashBalance(userId);
     await Promise.all([
       BankAccountModel.deleteOne({ id: accountId, userId }),
       TreasuryCheckModel.updateMany(
@@ -485,6 +641,17 @@ export async function deleteBankAccount(
     ]);
 
     const synced = await syncBuilderCashFromBankAccounts(userId);
+    await recordBalanceLog({
+      userId,
+      source: 'bank_account_delete',
+      previousBalance,
+      newBalance: synced.cashBalance,
+      bankAccountId: accountId,
+      bankAccountName: formatBankAccountLabel(existing),
+      referenceType: 'account',
+      referenceId: accountId,
+      description: `حذف حساب بانکی «${existing.title}»`,
+    });
     return {
       deleted: true,
       bankAccounts: synced.bankAccounts,
@@ -497,11 +664,21 @@ export async function deleteBankAccount(
 
 export async function updateBuilderCashBalance(
   userId: number,
-  input: { mode: 'set' | 'adjust'; amount: number; bankAccountId?: number | null }
+  input: {
+    mode: 'set' | 'adjust';
+    amount: number;
+    bankAccountId?: number | null;
+    actorName?: string;
+    note?: string;
+  }
 ): Promise<{ cashBalance: number; bankAccounts: BankAccount[] }> {
   try {
     await connectToDatabase();
     const rounded = Math.round(input.amount * 100) / 100;
+    const previousBalance = await getBuilderCurrentCashBalance(userId);
+    const source: BalanceLogSource =
+      input.mode === 'set' ? 'manual_set' : 'manual_adjust';
+    const noteSuffix = input.note?.trim() ? ` — ${input.note.trim()}` : '';
 
     if (input.bankAccountId) {
       const updateOp =
@@ -517,7 +694,23 @@ export async function updateBuilderCashBalance(
       if (!updatedAcc) {
         throw new TreasuryNotFoundError('حساب بانکی مورد نظر یافت نشد.');
       }
-      return syncBuilderCashFromBankAccounts(userId);
+      const synced = await syncBuilderCashFromBankAccounts(userId);
+      await recordBalanceLog({
+        userId,
+        source,
+        previousBalance,
+        newBalance: synced.cashBalance,
+        bankAccountId: updatedAcc.id,
+        bankAccountName: formatBankAccountLabel(updatedAcc),
+        referenceType: 'manual',
+        referenceId: updatedAcc.id,
+        actorName: input.actorName ?? '',
+        description:
+          input.mode === 'set'
+            ? `تنظیم مستقیم موجودی حساب «${updatedAcc.title}»${noteSuffix}`
+            : `اصلاح دستی موجودی حساب «${updatedAcc.title}»${noteSuffix}`,
+      });
+      return synced;
     }
 
     const accounts = await BankAccountModel.find({ userId }).sort({ id: 1 }).lean();
@@ -528,7 +721,23 @@ export async function updateBuilderCashBalance(
           ? { $set: { balance: rounded } }
           : { $inc: { balance: rounded } };
       await BankAccountModel.updateOne({ id: targetAcc.id, userId }, updateOp);
-      return syncBuilderCashFromBankAccounts(userId);
+      const synced = await syncBuilderCashFromBankAccounts(userId);
+      await recordBalanceLog({
+        userId,
+        source,
+        previousBalance,
+        newBalance: synced.cashBalance,
+        bankAccountId: targetAcc.id,
+        bankAccountName: formatBankAccountLabel(targetAcc),
+        referenceType: 'manual',
+        referenceId: targetAcc.id,
+        actorName: input.actorName ?? '',
+        description:
+          input.mode === 'set'
+            ? `تنظیم مستقیم موجودی نقدی (${targetAcc.title})${noteSuffix}`
+            : `اصلاح دستی موجودی نقدی (${targetAcc.title})${noteSuffix}`,
+      });
+      return synced;
     }
 
     const updateOp =
@@ -546,8 +755,23 @@ export async function updateBuilderCashBalance(
       throw new TreasuryNotFoundError('حساب کاربری سازنده یافت نشد.');
     }
 
+    const nextBalance =
+      typeof updated.cashBalance === 'number' ? updated.cashBalance : 0;
+    await recordBalanceLog({
+      userId,
+      source,
+      previousBalance,
+      newBalance: nextBalance,
+      referenceType: 'manual',
+      actorName: input.actorName ?? '',
+      description:
+        input.mode === 'set'
+          ? `تنظیم مستقیم موجودی نقدی${noteSuffix}`
+          : `اصلاح دستی موجودی نقدی${noteSuffix}`,
+    });
+
     return {
-      cashBalance: typeof updated.cashBalance === 'number' ? updated.cashBalance : 0,
+      cashBalance: nextBalance,
       bankAccounts: [],
     };
   } catch (error) {
@@ -605,6 +829,13 @@ export async function createTreasuryCheck(
       status: input.status,
       transferredTo: input.transferredTo,
       description: input.description,
+      alarmDaysBefore: resolveCheckAlarmDaysBefore(
+        input.direction,
+        input.alarmDaysBefore
+      ),
+      linkedOrderId: input.linkedOrderId ?? null,
+      linkedStepId: input.linkedStepId ?? null,
+      sourceType: input.sourceType ?? 'manual',
     });
 
     const adj = computeCheckAccountAdjustments(null, {
@@ -614,6 +845,7 @@ export async function createTreasuryCheck(
       bankAccountId: bankRef.bankAccountId,
     });
 
+    const previousBalance = await getBuilderCurrentCashBalance(userId);
     for (const item of adj.accountDeltas) {
       await BankAccountModel.updateOne(
         { id: item.bankAccountId, userId },
@@ -621,8 +853,24 @@ export async function createTreasuryCheck(
       );
     }
 
+    const dirLabel = input.direction === 'received' ? 'دریافتی' : 'صادره';
     if (accountsCount > 0) {
       const synced = await syncBuilderCashFromBankAccounts(userId);
+      await recordBalanceLog({
+        userId,
+        source: 'check_cleared',
+        previousBalance,
+        newBalance: synced.cashBalance,
+        bankAccountId: bankRef.bankAccountId,
+        bankAccountName: bankRef.bankAccountName,
+        referenceType: 'check',
+        referenceId: id,
+        projectId: projectRef.projectId,
+        projectName: projectRef.projectName,
+        partyName: partyRef.partyName,
+        dateJalali: input.settlementDateJalali || input.dueDateJalali || getTodayJalali(),
+        description: `ثبت و وصول چک ${dirLabel} #${input.checkNumber}${input.linkedOrderId ? ` (قرارداد فروش #${input.linkedOrderId})` : ''}`,
+      });
       return {
         check: serializeCheck(created.toObject()),
         cashBalance: synced.cashBalance,
@@ -631,6 +879,19 @@ export async function createTreasuryCheck(
     }
 
     const cashBalance = await adjustLegacyBuilderCash(userId, adj.unlinkedDelta);
+    await recordBalanceLog({
+      userId,
+      source: 'check_cleared',
+      previousBalance,
+      newBalance: cashBalance,
+      referenceType: 'check',
+      referenceId: id,
+      projectId: projectRef.projectId,
+      projectName: projectRef.projectName,
+      partyName: partyRef.partyName,
+      dateJalali: input.settlementDateJalali || input.dueDateJalali || getTodayJalali(),
+      description: `ثبت و وصول چک ${dirLabel} #${input.checkNumber}${input.linkedOrderId ? ` (قرارداد فروش #${input.linkedOrderId})` : ''}`,
+    });
     return {
       check: serializeCheck(created.toObject()),
       cashBalance,
@@ -657,7 +918,8 @@ export async function getTreasuryCheckById(
 export async function updateTreasuryCheck(
   userId: number,
   checkId: number,
-  input: ValidatedCheckInput
+  input: ValidatedCheckInput,
+  options?: { actorName?: string }
 ): Promise<{
   check: TreasuryCheck;
   cashBalance: number;
@@ -712,6 +974,13 @@ export async function updateTreasuryCheck(
           status: input.status,
           transferredTo: input.transferredTo,
           description: input.description,
+          alarmDaysBefore: resolveCheckAlarmDaysBefore(
+            input.direction,
+            input.alarmDaysBefore
+          ),
+          linkedOrderId: input.linkedOrderId ?? existing.linkedOrderId ?? null,
+          linkedStepId: input.linkedStepId ?? existing.linkedStepId ?? null,
+          sourceType: input.sourceType ?? existing.sourceType ?? 'manual',
         },
       },
       { returnDocument: 'after' }
@@ -736,6 +1005,7 @@ export async function updateTreasuryCheck(
       }
     );
 
+    const previousBalance = await getBuilderCurrentCashBalance(userId);
     for (const item of adj.accountDeltas) {
       await BankAccountModel.updateOne(
         { id: item.bankAccountId, userId },
@@ -743,8 +1013,41 @@ export async function updateTreasuryCheck(
       );
     }
 
+    const dirLabel = updated.direction === 'received' ? 'دریافتی' : 'صادره';
+    const logSource: BalanceLogSource =
+      updated.status === 'cleared' && existing.status !== 'cleared'
+        ? 'check_cleared'
+        : existing.status === 'cleared' && updated.status !== 'cleared'
+          ? 'check_reversed'
+          : 'check_cleared';
+    const logDesc =
+      updated.status === 'cleared' && existing.status !== 'cleared'
+        ? `وصول/پاس شدن چک ${dirLabel} #${updated.checkNumber}${updated.linkedOrderId ? ` (قرارداد فروش #${updated.linkedOrderId})` : ''}`
+        : existing.status === 'cleared' && updated.status !== 'cleared'
+          ? `تغییر وضعیت چک پاس‌شده #${updated.checkNumber} به «${updated.status}»`
+          : `ویرایش مبلغ/حساب چک پاس‌شده #${updated.checkNumber}`;
+
     if (accountsCount > 0) {
       const synced = await syncBuilderCashFromBankAccounts(userId);
+      await recordBalanceLog({
+        userId,
+        source: logSource,
+        previousBalance,
+        newBalance: synced.cashBalance,
+        bankAccountId: updated.bankAccountId ?? null,
+        bankAccountName: updated.bankAccountName ?? '',
+        referenceType: 'check',
+        referenceId: updated.id,
+        projectId: updated.projectId ?? null,
+        projectName: updated.projectName ?? '',
+        partyName: updated.partyName ?? '',
+        actorName: options?.actorName ?? '',
+        dateJalali:
+          updated.settlementDateJalali ||
+          updated.dueDateJalali ||
+          getTodayJalali(),
+        description: logDesc,
+      });
       return {
         check: serializeCheck(updated),
         cashBalance: synced.cashBalance,
@@ -753,6 +1056,23 @@ export async function updateTreasuryCheck(
     }
 
     const cashBalance = await adjustLegacyBuilderCash(userId, adj.unlinkedDelta);
+    await recordBalanceLog({
+      userId,
+      source: logSource,
+      previousBalance,
+      newBalance: cashBalance,
+      referenceType: 'check',
+      referenceId: updated.id,
+      projectId: updated.projectId ?? null,
+      projectName: updated.projectName ?? '',
+      partyName: updated.partyName ?? '',
+      actorName: options?.actorName ?? '',
+      dateJalali:
+        updated.settlementDateJalali ||
+        updated.dueDateJalali ||
+        getTodayJalali(),
+      description: logDesc,
+    });
     return {
       check: serializeCheck(updated),
       cashBalance,
@@ -765,7 +1085,8 @@ export async function updateTreasuryCheck(
 
 export async function deleteTreasuryCheck(
   userId: number,
-  checkId: number
+  checkId: number,
+  options?: { actorName?: string; reason?: string }
 ): Promise<{
   deleted: boolean;
   cashBalance: number;
@@ -806,6 +1127,7 @@ export async function deleteTreasuryCheck(
       null
     );
 
+    const previousBalance = await getBuilderCurrentCashBalance(userId);
     for (const item of adj.accountDeltas) {
       await BankAccountModel.updateOne(
         { id: item.bankAccountId, userId },
@@ -813,9 +1135,28 @@ export async function deleteTreasuryCheck(
       );
     }
 
+    const logDescription = options?.reason
+      ? `حذف چک پاس‌شده #${existing.checkNumber} (${options.reason})`
+      : `حذف چک پاس‌شده #${existing.checkNumber}`;
+
     const accountsCount = await BankAccountModel.countDocuments({ userId });
     if (accountsCount > 0) {
       const synced = await syncBuilderCashFromBankAccounts(userId);
+      await recordBalanceLog({
+        userId,
+        source: 'check_reversed',
+        previousBalance,
+        newBalance: synced.cashBalance,
+        bankAccountId: existing.bankAccountId ?? null,
+        bankAccountName: existing.bankAccountName ?? '',
+        referenceType: 'check',
+        referenceId: existing.id,
+        projectId: existing.projectId ?? null,
+        projectName: existing.projectName ?? '',
+        partyName: existing.partyName ?? '',
+        actorName: options?.actorName ?? '',
+        description: logDescription,
+      });
       return {
         deleted: true,
         cashBalance: synced.cashBalance,
@@ -824,6 +1165,19 @@ export async function deleteTreasuryCheck(
     }
 
     const cashBalance = await adjustLegacyBuilderCash(userId, adj.unlinkedDelta);
+    await recordBalanceLog({
+      userId,
+      source: 'check_reversed',
+      previousBalance,
+      newBalance: cashBalance,
+      referenceType: 'check',
+      referenceId: existing.id,
+      projectId: existing.projectId ?? null,
+      projectName: existing.projectName ?? '',
+      partyName: existing.partyName ?? '',
+      actorName: options?.actorName ?? '',
+      description: logDescription,
+    });
     return { deleted: true, cashBalance, bankAccounts: [] };
   } catch (error) {
     throw sanitizeDbError('deleteTreasuryCheck', error);
@@ -963,6 +1317,7 @@ export async function deleteTreasuryInvoice(
       }
     }
 
+    const previousBalance = await getBuilderCurrentCashBalance(userId);
     for (const [bankAccountId, delta] of accountRestore.entries()) {
       await BankAccountModel.updateOne(
         { id: bankAccountId, userId },
@@ -979,6 +1334,18 @@ export async function deleteTreasuryInvoice(
     const accountsCount = await BankAccountModel.countDocuments({ userId });
     if (accountsCount > 0) {
       const synced = await syncBuilderCashFromBankAccounts(userId);
+      await recordBalanceLog({
+        userId,
+        source: 'invoice_reversal',
+        previousBalance,
+        newBalance: synced.cashBalance,
+        referenceType: 'invoice',
+        referenceId: existing.id,
+        projectId: existing.projectId ?? null,
+        projectName: existing.projectName ?? '',
+        partyName: existing.supplierName ?? '',
+        description: `بازگشت پرداخت‌های کسرشده به دلیل حذف فاکتور «${existing.title}»`,
+      });
       return {
         deleted: true,
         cashBalance: synced.cashBalance,
@@ -987,6 +1354,18 @@ export async function deleteTreasuryInvoice(
     }
 
     const cashBalance = await adjustLegacyBuilderCash(userId, unlinkedRestore);
+    await recordBalanceLog({
+      userId,
+      source: 'invoice_reversal',
+      previousBalance,
+      newBalance: cashBalance,
+      referenceType: 'invoice',
+      referenceId: existing.id,
+      projectId: existing.projectId ?? null,
+      projectName: existing.projectName ?? '',
+      partyName: existing.supplierName ?? '',
+      description: `بازگشت پرداخت‌های کسرشده به دلیل حذف فاکتور «${existing.title}»`,
+    });
     return { deleted: true, cashBalance, bankAccounts: [] };
   } catch (error) {
     throw sanitizeDbError('deleteTreasuryInvoice', error);
@@ -1074,6 +1453,7 @@ export async function addPaymentToTreasuryInvoice(
       throw new TreasuryNotFoundError('فاکتور یا قرارداد مورد نظر یافت نشد.');
     }
 
+    const previousBalance = await getBuilderCurrentCashBalance(userId);
     if (input.deductedFromCash) {
       if (resolvedBankId) {
         await BankAccountModel.updateOne(
@@ -1087,6 +1467,23 @@ export async function addPaymentToTreasuryInvoice(
 
     if (accountsCount > 0) {
       const synced = await syncBuilderCashFromBankAccounts(userId);
+      if (input.deductedFromCash) {
+        await recordBalanceLog({
+          userId,
+          source: 'invoice_payment',
+          previousBalance,
+          newBalance: synced.cashBalance,
+          bankAccountId: resolvedBankId,
+          bankAccountName: resolvedBankName,
+          referenceType: 'invoice',
+          referenceId: invoiceId,
+          projectId: existing.projectId ?? null,
+          projectName: existing.projectName ?? '',
+          partyName: existing.supplierName ?? '',
+          dateJalali: input.dateJalali,
+          description: `پرداخت فاکتور «${existing.title}»${input.note ? ` — ${input.note}` : ''}`,
+        });
+      }
       return {
         invoice: serializeInvoice(updated),
         cashBalance: synced.cashBalance,
@@ -1095,6 +1492,21 @@ export async function addPaymentToTreasuryInvoice(
     }
 
     const cashBalance = await adjustLegacyBuilderCash(userId, 0);
+    if (input.deductedFromCash) {
+      await recordBalanceLog({
+        userId,
+        source: 'invoice_payment',
+        previousBalance,
+        newBalance: cashBalance,
+        referenceType: 'invoice',
+        referenceId: invoiceId,
+        projectId: existing.projectId ?? null,
+        projectName: existing.projectName ?? '',
+        partyName: existing.supplierName ?? '',
+        dateJalali: input.dateJalali,
+        description: `پرداخت فاکتور «${existing.title}»${input.note ? ` — ${input.note}` : ''}`,
+      });
+    }
     return {
       invoice: serializeInvoice(updated),
       cashBalance,
@@ -1148,6 +1560,7 @@ export async function deletePaymentFromTreasuryInvoice(
         ? Math.round(targetPayment.amount * 100) / 100
         : 0;
 
+    const previousBalance = await getBuilderCurrentCashBalance(userId);
     if (restoreAmount > 0) {
       if (
         typeof targetPayment.bankAccountId === 'number' &&
@@ -1165,6 +1578,22 @@ export async function deletePaymentFromTreasuryInvoice(
     const accountsCount = await BankAccountModel.countDocuments({ userId });
     if (accountsCount > 0) {
       const synced = await syncBuilderCashFromBankAccounts(userId);
+      if (restoreAmount > 0) {
+        await recordBalanceLog({
+          userId,
+          source: 'invoice_reversal',
+          previousBalance,
+          newBalance: synced.cashBalance,
+          bankAccountId: targetPayment.bankAccountId ?? null,
+          bankAccountName: targetPayment.bankAccountName ?? '',
+          referenceType: 'invoice',
+          referenceId: invoiceId,
+          projectId: existing.projectId ?? null,
+          projectName: existing.projectName ?? '',
+          partyName: existing.supplierName ?? '',
+          description: `حذف پرداخت فاکتور «${existing.title}»`,
+        });
+      }
       return {
         invoice: serializeInvoice(updated),
         cashBalance: synced.cashBalance,
@@ -1173,6 +1602,20 @@ export async function deletePaymentFromTreasuryInvoice(
     }
 
     const cashBalance = await adjustLegacyBuilderCash(userId, 0);
+    if (restoreAmount > 0) {
+      await recordBalanceLog({
+        userId,
+        source: 'invoice_reversal',
+        previousBalance,
+        newBalance: cashBalance,
+        referenceType: 'invoice',
+        referenceId: invoiceId,
+        projectId: existing.projectId ?? null,
+        projectName: existing.projectName ?? '',
+        partyName: existing.supplierName ?? '',
+        description: `حذف پرداخت فاکتور «${existing.title}»`,
+      });
+    }
     return {
       invoice: serializeInvoice(updated),
       cashBalance,
@@ -1294,6 +1737,7 @@ export async function syncProjectSaleTreasuryDelta(params: {
   currency: ProjectCurrency;
   dateJalali: string;
   description: string;
+  actorName?: string;
 }): Promise<{
   transaction: TreasuryTransaction | null;
   syncedAmount: number;
@@ -1376,8 +1820,11 @@ export async function syncProjectSaleTreasuryDelta(params: {
     const accountsCount = await BankAccountModel.countDocuments({
       userId: params.userId,
     });
+    const previousBalance = await getBuilderCurrentCashBalance(params.userId);
 
     let cashBalance = 0;
+    let appliedBankId = bankRef.bankAccountId;
+    let appliedBankName = bankRef.bankAccountName;
     if (bankRef.bankAccountId) {
       await BankAccountModel.updateOne(
         { id: bankRef.bankAccountId, userId: params.userId },
@@ -1394,6 +1841,8 @@ export async function syncProjectSaleTreasuryDelta(params: {
           { id: firstAcc.id, userId: params.userId },
           { $inc: { balance: delta } }
         );
+        appliedBankId = firstAcc.id;
+        appliedBankName = formatBankAccountLabel(firstAcc);
       }
       const synced = await syncBuilderCashFromBankAccounts(params.userId);
       cashBalance = synced.cashBalance;
@@ -1401,12 +1850,29 @@ export async function syncProjectSaleTreasuryDelta(params: {
       cashBalance = await adjustLegacyBuilderCash(params.userId, delta);
     }
 
+    await recordBalanceLog({
+      userId: params.userId,
+      source: delta > 0 ? 'project_sale' : 'project_sale_reversal',
+      previousBalance,
+      newBalance: cashBalance,
+      bankAccountId: appliedBankId,
+      bankAccountName: appliedBankName,
+      referenceType: 'order',
+      referenceId: params.orderId,
+      projectId: params.projectId,
+      projectName: params.projectName,
+      partyName: params.buyerName,
+      actorName: params.actorName ?? '',
+      dateJalali: params.dateJalali,
+      description: params.description,
+    });
+
     return {
       transaction: serializeTreasuryTransaction(created.toObject()),
       syncedAmount: cleanTarget,
       deltaApplied: delta,
-      bankAccountId: bankRef.bankAccountId,
-      bankAccountName: bankRef.bankAccountName,
+      bankAccountId: appliedBankId,
+      bankAccountName: appliedBankName,
       cashBalance,
     };
   } catch (error) {

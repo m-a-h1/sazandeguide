@@ -14,6 +14,8 @@ import type {
   ProjectSalePaymentStatus,
   ProjectSalePaymentStep,
   ProjectSaleUnit,
+  ProjectSellQueueEntry,
+  ProjectSellQueueStatus,
   ProjectWaitlistEntry,
   ProjectWaitlistInterestType,
 } from '../types/app';
@@ -35,11 +37,13 @@ import {
   applyInterestPercent,
   buildDefaultFloorPrices,
   buildEvenPaymentSteps,
+  computeBuybackAlarmStatus,
   computeFloorBasedUnitPrice,
   computeLatestVersionCostBasis,
   computePricePerSqmFromTotal,
   computeShareOrderFromPricePerSqm,
   computeTotalPriceFromPerSqm,
+  DEFAULT_BUYBACK_ALARM_DAYS,
   generateScaffoldUnitsForProject,
   getUnitEffectivePrice,
   getUnitSalePrice,
@@ -1162,6 +1166,10 @@ export function CreateSaleOrderModal({
   const [paymentStatus, setPaymentStatus] = useState<ProjectSalePaymentStatus>('paid');
   const [draftPaymentSteps, setDraftPaymentSteps] = useState<DraftPaymentStepRow[]>([]);
   const [saleDateJalali, setSaleDateJalali] = useState(getTodayJalali());
+  const [buybackCommitmentDateJalali, setBuybackCommitmentDateJalali] = useState('');
+  const [buybackAlarmDaysBefore, setBuybackAlarmDaysBefore] = useState(
+    String(DEFAULT_BUYBACK_ALARM_DAYS)
+  );
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1347,6 +1355,8 @@ export function CreateSaleOrderModal({
     setPaymentStatus('paid');
     setDraftPaymentSteps([]);
     setSaleDateJalali(getTodayJalali());
+    setBuybackCommitmentDateJalali('');
+    setBuybackAlarmDaysBefore(String(DEFAULT_BUYBACK_ALARM_DAYS));
     setNotes(convertingWaitlist ? `تبدیل از لیست انتظار #${convertingWaitlist.id}` : '');
   }, [
     open,
@@ -1590,6 +1600,30 @@ export function CreateSaleOrderModal({
         setError('تعداد سهم باید عدد صحیح بزرگ‌تر از صفر باشد.');
         return;
       }
+      if (buybackCommitmentDateJalali.trim()) {
+        const parsedCb = parseJalaliDate(buybackCommitmentDateJalali.trim());
+        if (!parsedCb.valid) {
+          setError(
+            parsedCb.error ||
+              'تاریخ تعهد بازخرید باید در قالب معتبر شمسی YYYY/MM/DD باشد.'
+          );
+          return;
+        }
+        payload.buybackCommitmentDateJalali = parsedCb.normalized;
+      }
+      const parsedAlarmDays = buybackAlarmDaysBefore.trim()
+        ? parseStrictNumericInput(buybackAlarmDaysBefore)
+        : DEFAULT_BUYBACK_ALARM_DAYS;
+      if (
+        parsedAlarmDays === null ||
+        !Number.isInteger(parsedAlarmDays) ||
+        parsedAlarmDays < 0 ||
+        parsedAlarmDays > 365
+      ) {
+        setError('بازه یادآوری تعهد بازخرید باید عددی بین ۰ تا ۳۶۵ روز باشد.');
+        return;
+      }
+      payload.buybackAlarmDaysBefore = parsedAlarmDays;
       if (projectUnits.length > 0) {
         if (!activeShareUnit) {
           setError('واحدی برای تخصیص این سهام انتخاب نشده یا ظرفیتی باقی نمانده است.');
@@ -2051,6 +2085,63 @@ export function CreateSaleOrderModal({
                         {formatCurrencyValue(shareOrderCalc.perSharePrice, project.currency)}
                       </strong>
                     </span>
+                  </div>
+                </div>
+
+                {/* Buyback commitment & alarm */}
+                <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3.5 space-y-3">
+                  <div>
+                    <div className="text-xs font-bold text-amber-950">
+                      زمان تعهد بازخرید سهام و یادآوری هشدار
+                    </div>
+                    <p className="text-[11px] text-amber-900/80">
+                      در صورت تعیین تاریخ تعهد، سامانه به‌طور پیش‌فرض ۲ هفته (۱۴ روز) پیش از سررسید هشدار می‌دهد.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <JalaliDatePicker
+                        label="تاریخ تعهد بازخرید / فروش (اختیاری)"
+                        value={buybackCommitmentDateJalali}
+                        onChange={setBuybackCommitmentDateJalali}
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="order-buyback-alarm-days"
+                        className="block text-xs font-semibold text-slate-700"
+                      >
+                        هشدار چند روز قبل از سررسید؟
+                      </label>
+                      <div className="mt-1 flex items-center gap-2">
+                        <input
+                          id="order-buyback-alarm-days"
+                          type="text"
+                          dir="ltr"
+                          inputMode="numeric"
+                          value={buybackAlarmDaysBefore}
+                          onChange={(e) => setBuybackAlarmDaysBefore(e.target.value)}
+                          className="w-24 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold tabular-nums focus:border-amber-700 focus:outline-none"
+                        />
+                        <span className="text-[11px] text-slate-600">روز قبل</span>
+                        <div className="flex items-center gap-1 mr-auto">
+                          {[7, 14, 30].map((d) => (
+                            <button
+                              key={d}
+                              type="button"
+                              onClick={() => setBuybackAlarmDaysBefore(String(d))}
+                              className={`rounded-md border px-2 py-1 text-[10px] font-semibold tabular-nums ${
+                                Number(parseStrictNumericInput(buybackAlarmDaysBefore)) === d
+                                  ? 'border-amber-700 bg-amber-700 text-white'
+                                  : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+                              }`}
+                            >
+                              {toPersianDigits(d)} روز
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -3936,4 +4027,1170 @@ export function BulkUnitsSetupModal({
     </div>
   );
 }
+
+interface EditSaleOrderModalProps {
+  open: boolean;
+  project: Project;
+  config: ProjectSaleConfig;
+  order: ProjectSaleOrder | null;
+  units: ProjectSaleUnit[];
+  buyers: ProjectBuyerAccount[];
+  counterparties?: Counterparty[];
+  onClose: () => void;
+  onSave: (payload: Record<string, unknown>) => Promise<string | null>;
+}
+
+export function EditSaleOrderModal({
+  open,
+  project,
+  config,
+  order,
+  units,
+  buyers,
+  counterparties = [],
+  onClose,
+  onSave,
+}: EditSaleOrderModalProps) {
+  const [selectedPartyKey, setSelectedPartyKey] = useState('');
+  const [fallbackPhone, setFallbackPhone] = useState('');
+  const [saleDateJalali, setSaleDateJalali] = useState('');
+  const [sharesCount, setSharesCount] = useState('1');
+  const [pricePerSqm, setPricePerSqm] = useState('');
+  const [buybackCommitmentDateJalali, setBuybackCommitmentDateJalali] = useState('');
+  const [buybackAlarmDaysBefore, setBuybackAlarmDaysBefore] = useState(
+    String(DEFAULT_BUYBACK_ALARM_DAYS)
+  );
+  const [paymentStatus, setPaymentStatus] = useState<ProjectSalePaymentStatus>('paid');
+  const [paidAmount, setPaidAmount] = useState('');
+  const [notes, setNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const linkedUnit = useMemo(
+    () => (order?.unitId ? units.find((u) => u.id === order.unitId) ?? null : null),
+    [order, units]
+  );
+
+  const areaPerShare = useMemo(
+    () =>
+      resolveAreaPerShare({
+        unit: linkedUnit,
+        projectAreaSqm: project.areaSqm ?? undefined,
+        projectUsefulAreaSqm: project.usefulAreaSqm ?? undefined,
+        totalShares: config.totalShares,
+      }),
+    [linkedUnit, project.areaSqm, project.usefulAreaSqm, config.totalShares]
+  );
+
+  useEffect(() => {
+    if (!open || !order) return;
+    setError(null);
+    const matchedBuyer = buyers.find((b) => b.id === order.buyerId);
+    if (
+      matchedBuyer?.counterpartyId &&
+      counterparties.some((cp) => cp.id === matchedBuyer.counterpartyId)
+    ) {
+      setSelectedPartyKey(`cp:${matchedBuyer.counterpartyId}`);
+    } else {
+      setSelectedPartyKey(`buyer:${order.buyerId}`);
+    }
+    setFallbackPhone(order.buyerPhone ?? '');
+    setSaleDateJalali(order.saleDateJalali || getTodayJalali());
+    setSharesCount(String(order.sharesCount || 1));
+
+    if (order.saleType === 'unit') {
+      const unitArea = linkedUnit?.areaSqm ?? 0;
+      const derivedRate =
+        unitArea > 0
+          ? computePricePerSqmFromTotal(order.totalAmount, unitArea)
+          : order.totalAmount;
+      setPricePerSqm(derivedRate > 0 ? String(derivedRate) : '');
+    } else {
+      const derivedRate = computePricePerSqmFromTotal(
+        order.unitPriceApplied,
+        areaPerShare
+      );
+      setPricePerSqm(derivedRate > 0 ? String(derivedRate) : '');
+    }
+
+    setBuybackCommitmentDateJalali(order.buybackCommitmentDateJalali ?? '');
+    setBuybackAlarmDaysBefore(
+      String(order.buybackAlarmDaysBefore ?? DEFAULT_BUYBACK_ALARM_DAYS)
+    );
+    setPaymentStatus(order.paymentStatus);
+    setPaidAmount(String(order.paidAmount ?? 0));
+    setNotes(order.notes ?? '');
+  }, [open, order, buyers, counterparties, linkedUnit, areaPerShare]);
+
+  if (!open || !order) return null;
+
+  const hasSteps = Array.isArray(order.paymentSteps) && order.paymentSteps.length > 0;
+  const parsedShares = parseStrictNumericInput(sharesCount) ?? order.sharesCount;
+  const parsedRate = parseStrictNumericInput(pricePerSqm) ?? 0;
+
+  const shareCalc =
+    order.saleType === 'share'
+      ? computeShareOrderFromPricePerSqm({
+          pricePerSqm: parsedRate,
+          sharesCount: parsedShares,
+          areaPerShare,
+        })
+      : null;
+
+  const calculatedTotal =
+    order.saleType === 'share'
+      ? shareCalc?.totalPrice ?? 0
+      : linkedUnit?.areaSqm
+        ? computeTotalPriceFromPerSqm(parsedRate, linkedUnit.areaSqm)
+        : Math.max(0, Math.round(parsedRate));
+
+  const buybackStatus = computeBuybackAlarmStatus({
+    commitmentDateJalali: buybackCommitmentDateJalali,
+    alarmDaysBefore:
+      parseStrictNumericInput(buybackAlarmDaysBefore) ?? DEFAULT_BUYBACK_ALARM_DAYS,
+  });
+
+  const linkedCpIds = new Set(
+    buyers
+      .map((b) => b.counterpartyId)
+      .filter((id): id is number => typeof id === 'number' && id > 0)
+  );
+  const unlinkedBuyers = buyers.filter(
+    (b) =>
+      !(
+        typeof b.counterpartyId === 'number' &&
+        linkedCpIds.has(b.counterpartyId) &&
+        counterparties.some((cp) => cp.id === b.counterpartyId)
+      )
+  );
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    const parsedDate = parseJalaliDate(saleDateJalali.trim());
+    if (!parsedDate.valid) {
+      setError(parsedDate.error || 'تاریخ قرارداد معتبر نیست.');
+      return;
+    }
+
+    const payload: Record<string, unknown> = {
+      action: 'edit_contract',
+      projectId: project.id,
+      orderId: order.id,
+      saleDateJalali: parsedDate.normalized,
+      notes: notes.trim(),
+    };
+
+    if (selectedPartyKey.startsWith('cp:')) {
+      payload.counterpartyId = Number(selectedPartyKey.slice(3));
+      if (fallbackPhone.trim()) payload.fallbackPhone = fallbackPhone.trim();
+    } else if (selectedPartyKey.startsWith('buyer:')) {
+      payload.buyerId = Number(selectedPartyKey.slice(6));
+    }
+
+    if (order.saleType === 'share') {
+      const sh = parseStrictNumericInput(sharesCount);
+      if (sh === null || !Number.isInteger(sh) || sh < 1) {
+        setError('تعداد سهم باید عدد صحیح بزرگ‌تر از صفر باشد.');
+        return;
+      }
+      const rate = parseStrictNumericInput(pricePerSqm);
+      if (rate === null || rate < 0) {
+        setError('قیمت هر متر مربع معتبر نیست.');
+        return;
+      }
+      const computed = computeShareOrderFromPricePerSqm({
+        pricePerSqm: rate,
+        sharesCount: sh,
+        areaPerShare,
+      });
+      payload.sharesCount = sh;
+      payload.unitPriceApplied = computed.perSharePrice;
+
+      if (buybackCommitmentDateJalali.trim()) {
+        const parsedCb = parseJalaliDate(buybackCommitmentDateJalali.trim());
+        if (!parsedCb.valid) {
+          setError(
+            parsedCb.error ||
+              'تاریخ تعهد بازخرید باید در قالب معتبر شمسی YYYY/MM/DD باشد.'
+          );
+          return;
+        }
+        payload.buybackCommitmentDateJalali = parsedCb.normalized;
+      } else {
+        payload.buybackCommitmentDateJalali = '';
+      }
+      const alarmDays = buybackAlarmDaysBefore.trim()
+        ? parseStrictNumericInput(buybackAlarmDaysBefore)
+        : DEFAULT_BUYBACK_ALARM_DAYS;
+      if (
+        alarmDays === null ||
+        !Number.isInteger(alarmDays) ||
+        alarmDays < 0 ||
+        alarmDays > 365
+      ) {
+        setError('بازه یادآوری تعهد بازخرید باید بین ۰ تا ۳۶۵ روز باشد.');
+        return;
+      }
+      payload.buybackAlarmDaysBefore = alarmDays;
+    } else {
+      const rate = parseStrictNumericInput(pricePerSqm);
+      if (rate === null || rate < 0) {
+        setError('قیمت هر متر مربع معتبر نیست.');
+        return;
+      }
+      payload.unitPriceApplied = linkedUnit?.areaSqm
+        ? computeTotalPriceFromPerSqm(rate, linkedUnit.areaSqm)
+        : Math.round(rate);
+    }
+
+    if (!hasSteps) {
+      const parsedPaid = paidAmount.trim()
+        ? parseStrictNumericInput(paidAmount)
+        : 0;
+      if (parsedPaid === null || parsedPaid < 0) {
+        setError('مبلغ پرداخت‌شده معتبر نیست.');
+        return;
+      }
+      payload.paidAmount = parsedPaid;
+      payload.paymentStatus = paymentStatus;
+    }
+
+    setSaving(true);
+    const err = await onSave(payload);
+    setSaving(false);
+    if (err) {
+      setError(err);
+      return;
+    }
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-slate-900/50 p-2.5 sm:p-5"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="edit-order-modal-title"
+    >
+      <div className="flex max-h-[calc(100dvh-1.25rem)] sm:max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4">
+          <div>
+            <h3
+              id="edit-order-modal-title"
+              className="text-base font-bold text-slate-900"
+            >
+              ویرایش قرارداد #{toPersianDigits(order.id)} —{' '}
+              {order.saleType === 'unit'
+                ? order.unitTitle || 'فروش واحد'
+                : `فروش سهمی${order.unitTitle ? ` (${order.unitTitle})` : ''}`}
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              تغییر مشخصات خریدار، قیمت متری، تعداد سهم، تاریخ تعهد بازخرید و یادداشت
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="بستن پنجره ویرایش قرارداد"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form
+          onSubmit={handleSubmit}
+          className="flex flex-1 min-h-0 flex-col overflow-hidden"
+        >
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4">
+            {error && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                {error}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="edit-order-buyer"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  خریدار / طرف قرارداد
+                </label>
+                <select
+                  id="edit-order-buyer"
+                  value={selectedPartyKey}
+                  onChange={(e) => setSelectedPartyKey(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-900 focus:border-sky-700 focus:outline-none"
+                >
+                  {counterparties.map((cp) => (
+                    <option key={`cp:${cp.id}`} value={`cp:${cp.id}`}>
+                      {cp.fullName} —{' '}
+                      {cp.phone ? toPersianDigits(cp.phone) : 'بدون شماره'}
+                    </option>
+                  ))}
+                  {unlinkedBuyers.map((b) => (
+                    <option key={`buyer:${b.id}`} value={`buyer:${b.id}`}>
+                      {b.fullName} — {toPersianDigits(b.phone)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <JalaliDatePicker
+                  label="تاریخ قرارداد"
+                  value={saleDateJalali}
+                  onChange={setSaleDateJalali}
+                />
+              </div>
+            </div>
+
+            {order.saleType === 'share' ? (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="edit-order-shares"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    تعداد سهم
+                  </label>
+                  <input
+                    id="edit-order-shares"
+                    type="text"
+                    inputMode="numeric"
+                    value={sharesCount}
+                    onChange={(e) => setSharesCount(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold tabular-nums focus:border-sky-700 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="edit-order-rate"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    قیمت هر متر مربع ({project.currency})
+                  </label>
+                  <PriceNumberInput
+                    id="edit-order-rate"
+                    value={pricePerSqm}
+                    onChange={setPricePerSqm}
+                    currency={project.currency}
+                  />
+                  {shareCalc && (
+                    <span className="mt-1 block text-[11px] text-slate-500 tabular-nums">
+                      هر سهم ({formatNumberFa(areaPerShare, { maxDecimals: 2 })} متر):{' '}
+                      {formatCurrencyValue(shareCalc.perSharePrice, project.currency)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div>
+                <label
+                  htmlFor="edit-order-unit-rate"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  {linkedUnit?.areaSqm
+                    ? `قیمت هر متر مربع واحد (${formatNumberFa(linkedUnit.areaSqm, { maxDecimals: 2 })} متر) — ${project.currency}`
+                    : `قیمت کل واحد (${project.currency})`}
+                </label>
+                <PriceNumberInput
+                  id="edit-order-unit-rate"
+                  value={pricePerSqm}
+                  onChange={setPricePerSqm}
+                  currency={project.currency}
+                />
+              </div>
+            )}
+
+            <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3.5 flex flex-wrap items-center justify-between gap-2 tabular-nums">
+              <span className="text-xs font-semibold text-sky-900">
+                مبلغ کل محاسبه‌شده قرارداد:
+              </span>
+              <span className="text-base font-extrabold text-emerald-800">
+                {formatCurrencyValue(calculatedTotal, project.currency)}
+              </span>
+            </div>
+
+            {order.saleType === 'share' && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-amber-950">
+                    تعهد بازخرید سهام و هشدار
+                  </span>
+                  {buybackStatus.hasCommitment && (
+                    <span
+                      className={`text-[11px] font-bold ${
+                        buybackStatus.isUrgent ? 'text-red-700' : 'text-amber-900'
+                      }`}
+                    >
+                      {buybackStatus.label}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <JalaliDatePicker
+                    label="تاریخ تعهد بازخرید / فروش"
+                    value={buybackCommitmentDateJalali}
+                    onChange={setBuybackCommitmentDateJalali}
+                  />
+                  <div>
+                    <label
+                      htmlFor="edit-order-alarm-days"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      هشدار چند روز قبل از سررسید؟
+                    </label>
+                    <div className="mt-1 flex items-center gap-2">
+                      <input
+                        id="edit-order-alarm-days"
+                        type="text"
+                        dir="ltr"
+                        inputMode="numeric"
+                        value={buybackAlarmDaysBefore}
+                        onChange={(e) => setBuybackAlarmDaysBefore(e.target.value)}
+                        className="w-24 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold tabular-nums focus:border-amber-700 focus:outline-none"
+                      />
+                      <span className="text-[11px] text-slate-600">روز قبل</span>
+                      <div className="flex items-center gap-1 mr-auto">
+                        {[7, 14, 30].map((d) => (
+                          <button
+                            key={d}
+                            type="button"
+                            onClick={() => setBuybackAlarmDaysBefore(String(d))}
+                            className={`rounded-md border px-2 py-1 text-[10px] font-semibold tabular-nums ${
+                              Number(parseStrictNumericInput(buybackAlarmDaysBefore)) === d
+                                ? 'border-amber-700 bg-amber-700 text-white'
+                                : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            {toPersianDigits(d)} روز
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {hasSteps ? (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+                این قرارداد دارای برنامه پرداخت مرحله‌ای است. برای تغییر مبالغ یا وضعیت اقساط از دکمه «مدیریت مراحل» استفاده کنید.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="edit-order-pay-status"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    وضعیت پرداخت
+                  </label>
+                  <select
+                    id="edit-order-pay-status"
+                    value={paymentStatus}
+                    onChange={(e) =>
+                      setPaymentStatus(e.target.value as ProjectSalePaymentStatus)
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:border-sky-700 focus:outline-none"
+                  >
+                    <option value="paid">تسویه کامل</option>
+                    <option value="partial">پرداخت بخشی از مبلغ</option>
+                    <option value="pending">در انتظار پرداخت</option>
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="edit-order-paid-amount"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    مبلغ دریافت‌شده ({project.currency})
+                  </label>
+                  <PriceNumberInput
+                    id="edit-order-paid-amount"
+                    value={paidAmount}
+                    onChange={setPaidAmount}
+                    currency={project.currency}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="edit-order-notes"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                یادداشت قرارداد
+              </label>
+              <textarea
+                id="edit-order-notes"
+                rows={2}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-sky-700 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              انصراف
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-slate-900 px-5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              {saving ? 'در حال ذخیره...' : 'ذخیره تغییرات قرارداد'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+interface SellQueueModalProps {
+  open: boolean;
+  project: Project;
+  config: ProjectSaleConfig;
+  units: ProjectSaleUnit[];
+  shareOrders: ProjectSaleOrder[];
+  buyers: ProjectBuyerAccount[];
+  counterparties?: Counterparty[];
+  initialEntry?: ProjectSellQueueEntry | null;
+  prefillOrder?: ProjectSaleOrder | null;
+  onClose: () => void;
+  onSave: (
+    payload: Record<string, unknown>,
+    entryId?: number
+  ) => Promise<string | null>;
+}
+
+export function SellQueueModal({
+  open,
+  project,
+  config,
+  units,
+  shareOrders,
+  buyers,
+  counterparties = [],
+  initialEntry = null,
+  prefillOrder = null,
+  onClose,
+  onSave,
+}: SellQueueModalProps) {
+  const isEditing = Boolean(initialEntry);
+  const [sellerSelectionMode, setSellerSelectionMode] = useState<'existing' | 'new'>('existing');
+  const [selectedPartyKey, setSelectedPartyKey] = useState('');
+  const [sellerFullName, setSellerFullName] = useState('');
+  const [sellerPhone, setSellerPhone] = useState('');
+  const [sourceOrderId, setSourceOrderId] = useState('');
+  const [unitId, setUnitId] = useState('');
+  const [sharesCount, setSharesCount] = useState('1');
+  const [askingPricePerSqm, setAskingPricePerSqm] = useState('');
+  const [commitmentDateJalali, setCommitmentDateJalali] = useState('');
+  const [alarmDaysBefore, setAlarmDaysBefore] = useState(
+    String(DEFAULT_BUYBACK_ALARM_DAYS)
+  );
+  const [status, setStatus] = useState<ProjectSellQueueStatus>('waiting');
+  const [requestedDateJalali, setRequestedDateJalali] = useState(getTodayJalali());
+  const [notes, setNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const projectUnits = useMemo(
+    () => units.filter((u) => u.projectId === project.id),
+    [units, project.id]
+  );
+
+  const projectShareOrders = useMemo(
+    () =>
+      shareOrders.filter(
+        (o) =>
+          o.projectId === project.id &&
+          o.saleType === 'share' &&
+          o.status === 'active'
+      ),
+    [shareOrders, project.id]
+  );
+
+  const selectedUnit = useMemo(() => {
+    const id = Number(unitId);
+    return projectUnits.find((u) => u.id === id) ?? null;
+  }, [projectUnits, unitId]);
+
+  const areaPerShare = useMemo(
+    () =>
+      resolveAreaPerShare({
+        unit: selectedUnit,
+        projectAreaSqm: project.areaSqm ?? undefined,
+        projectUsefulAreaSqm: project.usefulAreaSqm ?? undefined,
+        totalShares: config.totalShares,
+      }),
+    [selectedUnit, project.areaSqm, project.usefulAreaSqm, config.totalShares]
+  );
+
+  const linkedCpIds = useMemo(
+    () =>
+      new Set(
+        buyers
+          .map((b) => b.counterpartyId)
+          .filter((id): id is number => typeof id === 'number' && id > 0)
+      ),
+    [buyers]
+  );
+  const unlinkedBuyers = useMemo(
+    () =>
+      buyers.filter(
+        (b) =>
+          !(
+            typeof b.counterpartyId === 'number' &&
+            linkedCpIds.has(b.counterpartyId) &&
+            counterparties.some((cp) => cp.id === b.counterpartyId)
+          )
+      ),
+    [buyers, linkedCpIds, counterparties]
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    if (initialEntry) {
+      setSellerSelectionMode('existing');
+      setSelectedPartyKey(`buyer:${initialEntry.sellerId}`);
+      setSourceOrderId(initialEntry.sourceOrderId ? String(initialEntry.sourceOrderId) : '');
+      setUnitId(initialEntry.unitId ? String(initialEntry.unitId) : '');
+      setSharesCount(String(initialEntry.sharesCount));
+      setAskingPricePerSqm(
+        initialEntry.askingPricePerSqm > 0 ? String(initialEntry.askingPricePerSqm) : ''
+      );
+      setCommitmentDateJalali(initialEntry.commitmentDateJalali ?? '');
+      setAlarmDaysBefore(
+        String(initialEntry.alarmDaysBefore ?? DEFAULT_BUYBACK_ALARM_DAYS)
+      );
+      setStatus(initialEntry.status);
+      setRequestedDateJalali(initialEntry.requestedDateJalali || getTodayJalali());
+      setNotes(initialEntry.notes ?? '');
+      return;
+    }
+
+    if (prefillOrder) {
+      setSellerSelectionMode('existing');
+      setSelectedPartyKey(`buyer:${prefillOrder.buyerId}`);
+      setSourceOrderId(String(prefillOrder.id));
+      setUnitId(prefillOrder.unitId ? String(prefillOrder.unitId) : '');
+      setSharesCount(String(prefillOrder.sharesCount));
+      const matchedUnit = prefillOrder.unitId
+        ? projectUnits.find((u) => u.id === prefillOrder.unitId) ?? null
+        : null;
+      const aps = resolveAreaPerShare({
+        unit: matchedUnit,
+        projectAreaSqm: project.areaSqm ?? undefined,
+        projectUsefulAreaSqm: project.usefulAreaSqm ?? undefined,
+        totalShares: config.totalShares,
+      });
+      const rate = computePricePerSqmFromTotal(prefillOrder.unitPriceApplied, aps);
+      setAskingPricePerSqm(rate > 0 ? String(rate) : '');
+      setCommitmentDateJalali(prefillOrder.buybackCommitmentDateJalali ?? '');
+      setAlarmDaysBefore(
+        String(prefillOrder.buybackAlarmDaysBefore ?? DEFAULT_BUYBACK_ALARM_DAYS)
+      );
+      setStatus('waiting');
+      setRequestedDateJalali(getTodayJalali());
+      setNotes(`درخواست فروش سهام قرارداد #${prefillOrder.id}`);
+      return;
+    }
+
+    const defaultKey = buyers[0]
+      ? `buyer:${buyers[0].id}`
+      : counterparties[0]
+        ? `cp:${counterparties[0].id}`
+        : '';
+    setSellerSelectionMode(defaultKey ? 'existing' : 'new');
+    setSelectedPartyKey(defaultKey);
+    setSellerFullName('');
+    setSellerPhone('');
+    setSourceOrderId('');
+    setUnitId('');
+    setSharesCount('1');
+    const defaultSalePerSqm = computePricePerSqmFromTotal(
+      applyInterestPercent(config.shareUnitPrice, config.interestPercent ?? 0),
+      resolveAreaPerShare({
+        projectAreaSqm: project.areaSqm ?? undefined,
+        projectUsefulAreaSqm: project.usefulAreaSqm ?? undefined,
+        totalShares: config.totalShares,
+      })
+    );
+    setAskingPricePerSqm(defaultSalePerSqm > 0 ? String(defaultSalePerSqm) : '');
+    setCommitmentDateJalali('');
+    setAlarmDaysBefore(String(DEFAULT_BUYBACK_ALARM_DAYS));
+    setStatus('waiting');
+    setRequestedDateJalali(getTodayJalali());
+    setNotes('');
+  }, [
+    open,
+    initialEntry,
+    prefillOrder,
+    buyers,
+    counterparties,
+    projectUnits,
+    project.areaSqm,
+    project.usefulAreaSqm,
+    config.totalShares,
+    config.shareUnitPrice,
+    config.interestPercent,
+  ]);
+
+  if (!open) return null;
+
+  const sharesNum = parseStrictNumericInput(sharesCount) ?? 0;
+  const rateNum = parseStrictNumericInput(askingPricePerSqm) ?? 0;
+  const priceCalc = computeShareOrderFromPricePerSqm({
+    pricePerSqm: rateNum,
+    sharesCount: sharesNum,
+    areaPerShare,
+  });
+
+  const handleSelectOrder = (nextOrderIdStr: string) => {
+    setSourceOrderId(nextOrderIdStr);
+    const id = Number(nextOrderIdStr);
+    const found = projectShareOrders.find((o) => o.id === id);
+    if (!found) return;
+    setSelectedPartyKey(`buyer:${found.buyerId}`);
+    setUnitId(found.unitId ? String(found.unitId) : '');
+    setSharesCount(String(found.sharesCount));
+    if (found.buybackCommitmentDateJalali) {
+      setCommitmentDateJalali(found.buybackCommitmentDateJalali);
+    }
+    if (typeof found.buybackAlarmDaysBefore === 'number') {
+      setAlarmDaysBefore(String(found.buybackAlarmDaysBefore));
+    }
+    const matchedUnit = found.unitId
+      ? projectUnits.find((u) => u.id === found.unitId) ?? null
+      : null;
+    const aps = resolveAreaPerShare({
+      unit: matchedUnit,
+      projectAreaSqm: project.areaSqm ?? undefined,
+      projectUsefulAreaSqm: project.usefulAreaSqm ?? undefined,
+      totalShares: config.totalShares,
+    });
+    const rate = computePricePerSqmFromTotal(found.unitPriceApplied, aps);
+    if (rate > 0) setAskingPricePerSqm(String(rate));
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    const parsedShares = parseStrictNumericInput(sharesCount);
+    if (parsedShares === null || !Number.isInteger(parsedShares) || parsedShares < 1) {
+      setError('تعداد سهم برای فروش باید عدد صحیح بزرگ‌تر از صفر باشد.');
+      return;
+    }
+
+    const parsedRate = askingPricePerSqm.trim()
+      ? parseStrictNumericInput(askingPricePerSqm)
+      : 0;
+    if (parsedRate === null || parsedRate < 0) {
+      setError('قیمت پیشنهادی هر متر معتبر نیست.');
+      return;
+    }
+
+    const parsedAlarm = alarmDaysBefore.trim()
+      ? parseStrictNumericInput(alarmDaysBefore)
+      : DEFAULT_BUYBACK_ALARM_DAYS;
+    if (
+      parsedAlarm === null ||
+      !Number.isInteger(parsedAlarm) ||
+      parsedAlarm < 0 ||
+      parsedAlarm > 365
+    ) {
+      setError('بازه یادآوری باید عددی بین ۰ تا ۳۶۵ روز باشد.');
+      return;
+    }
+
+    if (commitmentDateJalali.trim()) {
+      const parsedCb = parseJalaliDate(commitmentDateJalali.trim());
+      if (!parsedCb.valid) {
+        setError(
+          parsedCb.error || 'تاریخ تعهد بازخرید باید در قالب معتبر شمسی YYYY/MM/DD باشد.'
+        );
+        return;
+      }
+    }
+
+    const computed = computeShareOrderFromPricePerSqm({
+      pricePerSqm: parsedRate,
+      sharesCount: parsedShares,
+      areaPerShare,
+    });
+
+    const payload: Record<string, unknown> = {
+      projectId: project.id,
+      sourceOrderId: sourceOrderId ? Number(sourceOrderId) : null,
+      unitId: unitId ? Number(unitId) : null,
+      sharesCount: parsedShares,
+      askingPricePerSqm: parsedRate,
+      askingTotalPrice: computed.totalPrice,
+      commitmentDateJalali: commitmentDateJalali.trim(),
+      alarmDaysBefore: parsedAlarm,
+      status,
+      requestedDateJalali,
+      notes: notes.trim(),
+    };
+
+    if (!isEditing) {
+      if (sellerSelectionMode === 'existing') {
+        if (!selectedPartyKey) {
+          setError('لطفاً فروشنده را انتخاب کنید.');
+          return;
+        }
+        if (selectedPartyKey.startsWith('cp:')) {
+          payload.counterpartyId = Number(selectedPartyKey.slice(3));
+        } else if (selectedPartyKey.startsWith('buyer:')) {
+          payload.sellerId = Number(selectedPartyKey.slice(6));
+        }
+      } else {
+        if (!sellerFullName.trim() || sellerFullName.trim().length < 2) {
+          setError('نام کامل فروشنده الزامی است.');
+          return;
+        }
+        const normalized = normalizePhoneNumber(sellerPhone);
+        if (!/^\d{8,15}$/.test(normalized)) {
+          setError('شماره تماس معتبر وارد کنید.');
+          return;
+        }
+        payload.seller = {
+          fullName: sellerFullName.trim(),
+          phone: sellerPhone.trim(),
+        };
+      }
+    }
+
+    setSaving(true);
+    const err = await onSave(payload, initialEntry?.id);
+    setSaving(false);
+    if (err) {
+      setError(err);
+      return;
+    }
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-slate-900/50 p-2.5 sm:p-5"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="sell-queue-modal-title"
+    >
+      <div className="flex max-h-[calc(100dvh-1.25rem)] sm:max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4">
+          <div>
+            <h3
+              id="sell-queue-modal-title"
+              className="text-base font-bold text-slate-900"
+            >
+              {isEditing
+                ? `ویرایش درخواست فروش سهام — ${initialEntry?.sellerName}`
+                : 'ثبت درخواست فروش سهام در صف فروش'}
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              مدیریت سهامداران متقاضی فروش یا بازخرید سهام همراه با قیمت متری و هشدار تعهد
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="بستن پنجره صف فروش"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form
+          onSubmit={handleSubmit}
+          className="flex flex-1 min-h-0 flex-col overflow-hidden"
+        >
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4">
+            {error && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                {error}
+              </div>
+            )}
+
+            {!isEditing && projectShareOrders.length > 0 && (
+              <div>
+                <label
+                  htmlFor="sq-order-select"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  اتصال به قرارداد سهام قبلی (اختیاری — پر کردن خودکار)
+                </label>
+                <select
+                  id="sq-order-select"
+                  value={sourceOrderId}
+                  onChange={(e) => handleSelectOrder(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-700 focus:outline-none"
+                >
+                  <option value="">بدون اتصال مستقیم به قرارداد</option>
+                  {projectShareOrders.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      قرارداد #{toPersianDigits(o.id)} — {o.buyerName} (
+                      {formatNumberFa(o.sharesCount)} سهم
+                      {o.unitTitle ? ` از ${o.unitTitle}` : ''})
+                      {o.buybackCommitmentDateJalali
+                        ? ` · تعهد: ${formatJalaliDisplay(o.buybackCommitmentDateJalali)}`
+                        : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {!isEditing && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-800">
+                    مشخصات سهامدار فروشنده
+                  </span>
+                  {(buyers.length > 0 || counterparties.length > 0) && (
+                    <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setSellerSelectionMode('existing')}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-semibold ${
+                          sellerSelectionMode === 'existing'
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        انتخاب از حساب‌ها
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSellerSelectionMode('new')}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-semibold ${
+                          sellerSelectionMode === 'new'
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        فروشنده جدید
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {sellerSelectionMode === 'existing' ? (
+                  <select
+                    aria-label="انتخاب فروشنده"
+                    value={selectedPartyKey}
+                    onChange={(e) => setSelectedPartyKey(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-700 focus:outline-none"
+                  >
+                    {buyers.map((b) => (
+                      <option key={`buyer:${b.id}`} value={`buyer:${b.id}`}>
+                        {b.fullName} — {toPersianDigits(b.phone)}
+                      </option>
+                    ))}
+                    {counterparties
+                      .filter((cp) => !linkedCpIds.has(cp.id))
+                      .map((cp) => (
+                        <option key={`cp:${cp.id}`} value={`cp:${cp.id}`}>
+                          {cp.fullName} —{' '}
+                          {cp.phone ? toPersianDigits(cp.phone) : 'بدون شماره'}
+                        </option>
+                      ))}
+                    {unlinkedBuyers.length === 0 && buyers.length === 0 && counterparties.length === 0 && (
+                      <option value="">حسابی یافت نشد</option>
+                    )}
+                  </select>
+                ) : (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      placeholder="نام کامل فروشنده"
+                      value={sellerFullName}
+                      onChange={(e) => setSellerFullName(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:border-sky-700 focus:outline-none"
+                    />
+                    <input
+                      type="tel"
+                      dir="ltr"
+                      placeholder="09123456789"
+                      value={sellerPhone}
+                      onChange={(e) => setSellerPhone(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs tabular-nums focus:border-sky-700 focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label
+                  htmlFor="sq-unit"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  واحد مرتبط (اختیاری)
+                </label>
+                <select
+                  id="sq-unit"
+                  value={unitId}
+                  onChange={(e) => setUnitId(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-700 focus:outline-none"
+                >
+                  <option value="">سهام عمومی پروژه</option>
+                  {projectUnits.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.title} (طبقه {toPersianDigits(u.floorNumber)})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="sq-shares"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  تعداد سهم برای فروش
+                </label>
+                <input
+                  id="sq-shares"
+                  type="text"
+                  inputMode="numeric"
+                  value={sharesCount}
+                  onChange={(e) => setSharesCount(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold tabular-nums focus:border-sky-700 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="sq-status"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  وضعیت
+                </label>
+                <select
+                  id="sq-status"
+                  value={status}
+                  onChange={(e) =>
+                    setStatus(e.target.value as ProjectSellQueueStatus)
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:border-sky-700 focus:outline-none"
+                >
+                  <option value="waiting">در صف فروش</option>
+                  <option value="matched">تطبیق‌یافته با خریدار</option>
+                  <option value="sold">فروخته‌شده / بازخریدشده</option>
+                  <option value="canceled">انصراف</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="sq-price-per-sqm"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  قیمت پیشنهادی هر متر مربع ({project.currency})
+                </label>
+                <PriceNumberInput
+                  id="sq-price-per-sqm"
+                  value={askingPricePerSqm}
+                  onChange={setAskingPricePerSqm}
+                  currency={project.currency}
+                />
+              </div>
+              <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3 flex flex-col justify-center tabular-nums">
+                <span className="text-[11px] text-sky-900">
+                  مبلغ کل پیشنهادی ({formatNumberFa(priceCalc.totalAreaSold, { maxDecimals: 2 })} متر):
+                </span>
+                <strong className="text-sm font-extrabold text-emerald-800">
+                  {formatCurrencyValue(priceCalc.totalPrice, project.currency)}
+                </strong>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <JalaliDatePicker
+                label="تاریخ تعهد بازخرید"
+                value={commitmentDateJalali}
+                onChange={setCommitmentDateJalali}
+              />
+              <div>
+                <label
+                  htmlFor="sq-alarm-days"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  یادآوری (روز قبل)
+                </label>
+                <input
+                  id="sq-alarm-days"
+                  type="text"
+                  dir="ltr"
+                  inputMode="numeric"
+                  value={alarmDaysBefore}
+                  onChange={(e) => setAlarmDaysBefore(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold tabular-nums focus:border-amber-700 focus:outline-none"
+                />
+              </div>
+              <JalaliDatePicker
+                label="تاریخ ثبت در صف"
+                value={requestedDateJalali}
+                onChange={setRequestedDateJalali}
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="sq-notes"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                توضیحات
+              </label>
+              <textarea
+                id="sq-notes"
+                rows={2}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-sky-700 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              انصراف
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-slate-900 px-5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              {saving ? 'در حال ذخیره...' : isEditing ? 'ذخیره تغییرات' : 'ثبت در صف فروش'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 

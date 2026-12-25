@@ -5,6 +5,7 @@ import {
   ASSIGNABLE_SECTION_IDS,
   getDefaultLandingSection,
   hasAnySectionAccess,
+  isActorAdminOrAccountant,
   resolveEffectiveSections,
   sanitizeAllowedSections,
   validatePasswordChangeInput,
@@ -176,3 +177,47 @@ test('validatePasswordChangeInput enforces current password, length, confirmatio
     newPassword: 'newsecret1',
   });
 });
+
+test('isActorAdminOrAccountant allows only builder admins and accountant/treasury roles', () => {
+  assert.equal(isActorAdminOrAccountant({ actorType: 'builder_admin' }), true);
+  assert.equal(isActorAdminOrAccountant({ actorType: 'team_user', isWorkspaceAdmin: true }), true);
+  assert.equal(
+    isActorAdminOrAccountant({
+      actorType: 'team_user',
+      allowedSections: ['treasury'],
+    }),
+    true
+  );
+  assert.equal(
+    isActorAdminOrAccountant({
+      actorType: 'team_user',
+      allowedSections: ['dashboard'],
+      roleName: 'حسابدار ارشد',
+    }),
+    true
+  );
+  assert.equal(
+    isActorAdminOrAccountant({
+      actorType: 'team_user',
+      allowedSections: ['dashboard'],
+      jobTitle: 'Finance Officer',
+    }),
+    true
+  );
+  assert.equal(
+    isActorAdminOrAccountant({
+      actorType: 'team_user',
+      allowedSections: ['build_process', 'projects'],
+      roleName: 'سرپرست کارگاه',
+    }),
+    false
+  );
+  assert.equal(
+    isActorAdminOrAccountant({
+      actorType: 'superadmin',
+      allowedSections: ['treasury'],
+    }),
+    false
+  );
+});
+

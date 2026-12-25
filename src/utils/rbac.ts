@@ -214,6 +214,29 @@ export function hasAnySectionAccess(
   return requiredAnyOf.some((sec) => allowedSections.includes(sec));
 }
 
+const ACCOUNTANT_ROLE_PATTERN = /(حسابدار|حسابداری|خزانه‌دار|خزانه دار|مالی|accountant|accounting|finance|treasurer)/i;
+
+export function isActorAdminOrAccountant(params: {
+  actorType?: string;
+  isWorkspaceAdmin?: boolean;
+  allowedSections?: AppSection[];
+  roleName?: string;
+  jobTitle?: string;
+}): boolean {
+  if (params.isWorkspaceAdmin || params.actorType === 'builder_admin') {
+    return true;
+  }
+  if (params.actorType === 'superadmin') {
+    return false;
+  }
+  const sections = params.allowedSections ?? [];
+  if (sections.includes('treasury')) {
+    return true;
+  }
+  const label = `${params.roleName ?? ''} ${params.jobTitle ?? ''}`.trim();
+  return Boolean(label && ACCOUNTANT_ROLE_PATTERN.test(label));
+}
+
 export function getDefaultLandingSection(
   allowedSections: AppSection[],
   preferred?: AppSection

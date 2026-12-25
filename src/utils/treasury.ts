@@ -247,6 +247,115 @@ function parseOptionalPositiveId(
   return { valid: true, value: parsed };
 }
 
+export const DEFAULT_ISSUED_CHECK_ALARM_DAYS = 14;
+
+export type CheckAlarmState = 'none' | 'upcoming' | 'alarm' | 'due' | 'overdue';
+
+export interface CheckAlarmStatus {
+  state: CheckAlarmState;
+  isAlarm: boolean;
+  needsConfirmation: boolean;
+  daysRemaining: number | null;
+  alarmDaysBefore: number;
+  label: string;
+}
+
+export function resolveCheckAlarmDaysBefore(
+  direction: CheckDirection,
+  raw: unknown
+): number {
+  if (direction === 'received') return 0;
+  if (raw === null || raw === undefined || raw === '') {
+    return DEFAULT_ISSUED_CHECK_ALARM_DAYS;
+  }
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return DEFAULT_ISSUED_CHECK_ALARM_DAYS;
+  return Math.max(0, Math.min(365, Math.round(num)));
+}
+
+/**
+ * Pure alarm evaluator for Treasury checks:
+ * - Only pending checks trigger alarms.
+ * - Issued (outgoing / پرداختی) checks alarm `alarmDaysBefore` days before due date (default 14 days / 2 weeks), on due date, and when overdue.
+ * - Received (incoming / دریافتی) checks ONLY alarm on due date or overdue.
+ * - `needsConfirmation` becomes true when due date has arrived or passed (daysRemaining <= 0), signaling Island Chat confirmation to update total balance.
+ */
+export function computeCheckAlarmStatus(
+  check: Pick<TreasuryCheck, 'direction' | 'status' | 'dueDateJalali' | 'alarmDaysBefore'>,
+  todayJalali: string = getTodayJalali()
+): CheckAlarmStatus {
+  const alarmDaysBefore = resolveCheckAlarmDaysBefore(
+    check.direction,
+    check.alarmDaysBefore
+  );
+
+  if (check.status !== 'pending') {
+    return {
+      state: 'none',
+      isAlarm: false,
+      needsConfirmation: false,
+      daysRemaining: null,
+      alarmDaysBefore,
+      label: '',
+    };
+  }
+
+  const daysRemaining = diffJalaliDays(todayJalali, check.dueDateJalali);
+  if (daysRemaining === null) {
+    return {
+      state: 'none',
+      isAlarm: false,
+      needsConfirmation: false,
+      daysRemaining: null,
+      alarmDaysBefore,
+      label: '',
+    };
+  }
+
+  if (daysRemaining < 0) {
+    const overdueDays = Math.abs(daysRemaining);
+    return {
+      state: 'overdue',
+      isAlarm: true,
+      needsConfirmation: true,
+      daysRemaining,
+      alarmDaysBefore,
+      label: `سررسید گذشته (${overdueDays.toLocaleString('fa-IR')} روز)`,
+    };
+  }
+
+  if (daysRemaining === 0) {
+    return {
+      state: 'due',
+      isAlarm: true,
+      needsConfirmation: true,
+      daysRemaining: 0,
+      alarmDaysBefore,
+      label: 'سررسید امروز (نیازمند تأیید موجودی)',
+    };
+  }
+
+  if (check.direction === 'issued' && daysRemaining <= alarmDaysBefore) {
+    return {
+      state: 'alarm',
+      isAlarm: true,
+      needsConfirmation: false,
+      daysRemaining,
+      alarmDaysBefore,
+      label: `هشدار سررسید (${daysRemaining.toLocaleString('fa-IR')} روز مانده)`,
+    };
+  }
+
+  return {
+    state: 'upcoming',
+    isAlarm: false,
+    needsConfirmation: false,
+    daysRemaining,
+    alarmDaysBefore,
+    label: `${daysRemaining.toLocaleString('fa-IR')} روز مانده`,
+  };
+}
+
 export interface ValidatedCheckInput {
   direction: CheckDirection;
   checkNumber: string;
@@ -266,6 +375,10 @@ export interface ValidatedCheckInput {
   status: CheckStatus;
   transferredTo: string;
   description: string;
+  alarmDaysBefore: number;
+  linkedOrderId: number | null;
+  linkedStepId: number | null;
+  sourceType: 'manual' | 'project_sale_step';
 }
 
 export function validateCheckInput(raw: Record<string, unknown>): {
@@ -399,6 +512,40 @@ export function validateCheckInput(raw: Record<string, unknown>): {
   const description =
     typeof raw.description === 'string' ? raw.description.trim().slice(0, 1000) : '';
 
+  let alarmDaysBefore = resolveCheckAlarmDaysBefore(raw.direction, raw.alarmDaysBefore);
+  if (
+    raw.direction === 'issued' &&
+    raw.alarmDaysBefore !== undefined &&
+    raw.alarmDaysBefore !== null &&
+    raw.alarmDaysBefore !== ''
+  ) {
+    const parsedAlarm = Number(raw.alarmDaysBefore);
+    if (!Number.isFinite(parsedAlarm) || parsedAlarm < 0 || parsedAlarm > 365) {
+      return {
+        valid: false,
+        error: 'بازه هشدار چک خروجی باید بین ۰ تا ۳۶۵ روز باشد.',
+      };
+    }
+    alarmDaysBefore = Math.round(parsedAlarm);
+  }
+
+  const linkedOrderIdCheck = parseOptionalPositiveId(
+    raw.linkedOrderId,
+    'شناسه قرارداد متصل نامعتبر است.'
+  );
+  if (!linkedOrderIdCheck.valid) {
+    return { valid: false, error: linkedOrderIdCheck.error };
+  }
+  const linkedStepIdCheck = parseOptionalPositiveId(
+    raw.linkedStepId,
+    'شناسه مرحله پرداخت متصل نامعتبر است.'
+  );
+  if (!linkedStepIdCheck.valid) {
+    return { valid: false, error: linkedStepIdCheck.error };
+  }
+  const sourceType: 'manual' | 'project_sale_step' =
+    raw.sourceType === 'project_sale_step' ? 'project_sale_step' : 'manual';
+
   return {
     valid: true,
     data: {
@@ -420,6 +567,10 @@ export function validateCheckInput(raw: Record<string, unknown>): {
       status,
       transferredTo,
       description,
+      alarmDaysBefore,
+      linkedOrderId: linkedOrderIdCheck.value,
+      linkedStepId: linkedStepIdCheck.value,
+      sourceType,
     },
   };
 }
@@ -991,4 +1142,35 @@ export function buildSupplierSummaries(params: {
       (a.totalRemainingOnInvoices + a.issuedChecksPending) ||
       b.totalInvoiced - a.totalInvoiced
   );
+}
+
+/**
+ * Returns linked Treasury check IDs that are no longer referenced by the
+ * updated contract payment schedule and should be deleted from Treasury.
+ */
+export function findRemovedLinkedCheckIds(
+  existingCheckIds: number[],
+  keepCheckIds: Iterable<number>
+): number[] {
+  const keepSet = new Set<number>();
+  for (const id of keepCheckIds) {
+    if (typeof id === 'number' && Number.isInteger(id) && id > 0) {
+      keepSet.add(id);
+    }
+  }
+  const seen = new Set<number>();
+  const removed: number[] = [];
+  for (const id of existingCheckIds) {
+    if (
+      typeof id === 'number' &&
+      Number.isInteger(id) &&
+      id > 0 &&
+      !keepSet.has(id) &&
+      !seen.has(id)
+    ) {
+      seen.add(id);
+      removed.push(id);
+    }
+  }
+  return removed;
 }

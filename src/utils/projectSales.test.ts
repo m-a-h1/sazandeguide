@@ -16,6 +16,7 @@ import {
   checkUnitSaleEligibility,
   checkUnitShareOrderCapacity,
   computeAllProjectsSalesOverview,
+  computeBuybackAlarmStatus,
   computeFloorBasedUnitPrice,
   computeLatestVersionCostBasis,
   computeOrderPaymentSummaryFromSteps,
@@ -23,6 +24,8 @@ import {
   computeProjectSalesSummary,
   computeShareOrderFromPricePerSqm,
   computeTotalPriceFromPerSqm,
+  computeUnitSoldSummary,
+  DEFAULT_BUYBACK_ALARM_DAYS,
   deriveDefaultProjectSalesPlan,
   generateScaffoldUnitsForProject,
   getLatestPricingVersionForProject,
@@ -32,10 +35,12 @@ import {
   resolveAreaPerShare,
   resolveEffectiveProjectSaleConfig,
   validateBulkUnitsInput,
+  validateBuybackFields,
   validateBuyerInput,
   validatePaymentStepsInput,
   validateSaleConfigInput,
   validateSaleOrderInput,
+  validateSellQueueInput,
 } from './projectSales';
 import {
   formatNumericInputWithCommas,
@@ -932,3 +937,164 @@ test('per-square-meter pricing helpers convert cleanly for whole units and share
   assert.equal(zeroOrder.perSharePrice, 0);
   assert.equal(zeroOrder.totalPrice, 0);
 });
+
+test('buyback commitment alarm defaults to 14 days and classifies all states accurately', () => {
+  assert.equal(DEFAULT_BUYBACK_ALARM_DAYS, 14);
+
+  const none = computeBuybackAlarmStatus({
+    commitmentDateJalali: '',
+    todayJalali: '1405/06/01',
+  });
+  assert.equal(none.state, 'none');
+  assert.equal(none.isUrgent, false);
+  assert.equal(none.alarmDaysBefore, 14);
+
+  const upcoming = computeBuybackAlarmStatus({
+    commitmentDateJalali: '1405/06/25',
+    alarmDaysBefore: 14,
+    todayJalali: '1405/06/01',
+  });
+  assert.equal(upcoming.state, 'upcoming');
+  assert.equal(upcoming.daysRemaining, 24);
+  assert.equal(upcoming.isUrgent, false);
+
+  const alarm = computeBuybackAlarmStatus({
+    commitmentDateJalali: '1405/06/15',
+    alarmDaysBefore: 14,
+    todayJalali: '1405/06/01',
+  });
+  assert.equal(alarm.state, 'alarm');
+  assert.equal(alarm.daysRemaining, 14);
+  assert.equal(alarm.isUrgent, true);
+
+  const customAlarm = computeBuybackAlarmStatus({
+    commitmentDateJalali: '1405/06/25',
+    alarmDaysBefore: 30,
+    todayJalali: '1405/06/01',
+  });
+  assert.equal(customAlarm.state, 'alarm');
+  assert.equal(customAlarm.isUrgent, true);
+
+  const due = computeBuybackAlarmStatus({
+    commitmentDateJalali: '1405/06/01',
+    todayJalali: '1405/06/01',
+  });
+  assert.equal(due.state, 'due');
+  assert.equal(due.daysRemaining, 0);
+  assert.equal(due.isUrgent, true);
+
+  const overdue = computeBuybackAlarmStatus({
+    commitmentDateJalali: '1405/05/27',
+    todayJalali: '1405/06/01',
+  });
+  assert.equal(overdue.state, 'overdue');
+  assert.equal(overdue.daysRemaining, -5);
+  assert.equal(overdue.isUrgent, true);
+
+  assert.equal(validateBuybackFields({ buybackAlarmDaysBefore: -1 }).valid, false);
+  assert.equal(validateBuybackFields({ buybackAlarmDaysBefore: 400 }).valid, false);
+  assert.equal(
+    validateBuybackFields({
+      buybackCommitmentDateJalali: '1405/12/20',
+      buybackAlarmDaysBefore: 21,
+    }).data?.buybackAlarmDaysBefore,
+    21
+  );
+});
+
+test('computeUnitSoldSummary summarizes whole-unit and partial share sold prices', () => {
+  const unit = { id: 10, areaSqm: 120, shareEquivalent: 120 };
+  const empty = computeUnitSoldSummary(unit, []);
+  assert.equal(empty.hasActiveSales, false);
+  assert.equal(empty.soldAmount, 0);
+
+  const baseOrder: ProjectSaleOrder = {
+    id: 1,
+    builderId: 1,
+    projectId: 1,
+    buyerId: 1,
+    buyerName: 'خریدار',
+    buyerPhone: '09121111111',
+    saleType: 'unit',
+    sharesCount: 120,
+    unitId: 10,
+    unitTitle: 'واحد ۱',
+    floorNumber: 1,
+    unitPriceApplied: 12_000_000_000,
+    totalAmount: 12_000_000_000,
+    paidAmount: 12_000_000_000,
+    paymentStatus: 'paid',
+    saleDateJalali: '1405/06/01',
+    status: 'active',
+    notes: '',
+  };
+
+  const wholeSold = computeUnitSoldSummary(unit, [baseOrder]);
+  assert.equal(wholeSold.hasActiveSales, true);
+  assert.equal(wholeSold.isWholeSold, true);
+  assert.equal(wholeSold.soldAmount, 12_000_000_000);
+  assert.equal(wholeSold.soldPricePerSqm, 100_000_000);
+
+  // Canceled orders are ignored
+  assert.equal(
+    computeUnitSoldSummary(unit, [{ ...baseOrder, status: 'canceled' }]).hasActiveSales,
+    false
+  );
+
+  // Partial share orders aggregate cleanly
+  const share1: ProjectSaleOrder = {
+    ...baseOrder,
+    id: 2,
+    saleType: 'share',
+    sharesCount: 40,
+    unitPriceApplied: 90_000_000,
+    totalAmount: 3_600_000_000,
+    saleDateJalali: '1405/06/02',
+  };
+  const share2: ProjectSaleOrder = {
+    ...baseOrder,
+    id: 3,
+    saleType: 'share',
+    sharesCount: 20,
+    unitPriceApplied: 105_000_000,
+    totalAmount: 2_100_000_000,
+    saleDateJalali: '1405/06/10',
+  };
+  const partial = computeUnitSoldSummary(unit, [share1, share2]);
+  assert.equal(partial.isWholeSold, false);
+  assert.equal(partial.soldSharesCount, 60);
+  assert.equal(partial.soldAmount, 5_700_000_000);
+  assert.equal(partial.soldPricePerSqm, 95_000_000);
+  assert.equal(partial.latestSaleDateJalali, '1405/06/10');
+});
+
+test('validateSellQueueInput validates shares, per-meter asking price, commitment date, and alarm days', () => {
+  const validRes = validateSellQueueInput({
+    sharesCount: 25,
+    unitId: 10,
+    sourceOrderId: 5,
+    askingPricePerSqm: 110_000_000,
+    askingTotalPrice: 2_750_000_000,
+    commitmentDateJalali: '1405/09/15',
+    status: 'waiting',
+    requestedDateJalali: '1405/06/01',
+    notes: 'فروشنده نقد می‌خواهد',
+  });
+  assert.equal(validRes.valid, true);
+  assert.equal(validRes.data?.alarmDaysBefore, 14);
+  assert.equal(validRes.data?.sharesCount, 25);
+
+  assert.equal(validateSellQueueInput({ sharesCount: 0 }).valid, false);
+  assert.equal(
+    validateSellQueueInput({ sharesCount: 10, alarmDaysBefore: -5 }).valid,
+    false
+  );
+  assert.equal(
+    validateSellQueueInput({
+      sharesCount: 10,
+      commitmentDateJalali: 'invalid-date',
+    }).valid,
+    false
+  );
+});
+

@@ -13,6 +13,7 @@ import type {
   ProjectSalePaymentStepStatus,
   ProjectSaleUnit,
   ProjectSaleUnitStatus,
+  ProjectSellQueueStatus,
   ProjectShareholderHolding,
   ProjectUnitSalesBreakdown,
   ProjectWaitlistEntry,
@@ -20,6 +21,7 @@ import type {
   ProjectWaitlistStatus,
 } from '../types/app';
 import {
+  diffJalaliDays,
   getTodayJalali,
   normalizeDigits,
   parseJalaliDate,
@@ -764,6 +766,9 @@ export function buildEvenPaymentSteps(params: {
       paidDateJalali: params.firstStepPaid ? baseDate : '',
       paidAmount: params.firstStepPaid ? parsedDown : 0,
       notes: '',
+      paymentMethod: params.firstStepPaid ? 'bank_transfer' : 'check',
+      checkNumber: '',
+      linkedCheckId: null,
     });
 
     for (let i = 1; i < count; i++) {
@@ -778,6 +783,9 @@ export function buildEvenPaymentSteps(params: {
         paidDateJalali: '',
         paidAmount: 0,
         notes: '',
+        paymentMethod: 'check',
+        checkNumber: '',
+        linkedCheckId: null,
       });
     }
     return steps;
@@ -802,6 +810,9 @@ export function buildEvenPaymentSteps(params: {
       paidDateJalali: isPaid ? baseDate : '',
       paidAmount: isPaid ? amt : 0,
       notes: '',
+      paymentMethod: isPaid ? 'bank_transfer' : 'check',
+      checkNumber: '',
+      linkedCheckId: null,
     });
   }
 
@@ -967,6 +978,26 @@ export function validatePaymentStepsInput(
     const rawId = Number(obj.id);
     const id = Number.isInteger(rawId) && rawId > 0 ? rawId : i + 1;
 
+    const paymentMethod =
+      obj.paymentMethod === 'cash' ||
+      obj.paymentMethod === 'bank_transfer' ||
+      obj.paymentMethod === 'check'
+        ? obj.paymentMethod
+        : status === 'pending'
+          ? 'check'
+          : 'bank_transfer';
+
+    const checkNumber =
+      typeof obj.checkNumber === 'string'
+        ? obj.checkNumber.trim().slice(0, 80)
+        : '';
+
+    const rawLinkedCheckId = Number(obj.linkedCheckId);
+    const linkedCheckId =
+      Number.isInteger(rawLinkedCheckId) && rawLinkedCheckId > 0
+        ? rawLinkedCheckId
+        : null;
+
     sumPlanned += roundedAmount;
     steps.push({
       id,
@@ -978,6 +1009,9 @@ export function validatePaymentStepsInput(
       paidDateJalali,
       paidAmount,
       notes: typeof obj.notes === 'string' ? obj.notes.trim().slice(0, 300) : '',
+      paymentMethod,
+      checkNumber,
+      linkedCheckId,
     });
   }
 
@@ -1014,6 +1048,8 @@ export function validateSaleOrderInput(raw: Record<string, unknown>): {
     paymentStatus: ProjectSalePaymentStatus;
     paymentSteps: ProjectSalePaymentStep[];
     saleDateJalali: string;
+    buybackCommitmentDateJalali: string;
+    buybackAlarmDaysBefore: number;
     notes: string;
   };
   error?: string;
@@ -1126,6 +1162,11 @@ export function validateSaleOrderInput(raw: Record<string, unknown>): {
     };
   }
 
+  const buybackCheck = validateBuybackFields(raw);
+  if (!buybackCheck.valid || !buybackCheck.data) {
+    return { valid: false, error: buybackCheck.error };
+  }
+
   return {
     valid: true,
     data: {
@@ -1137,6 +1178,8 @@ export function validateSaleOrderInput(raw: Record<string, unknown>): {
       paymentStatus,
       paymentSteps,
       saleDateJalali: parsedDate.normalized,
+      buybackCommitmentDateJalali: buybackCheck.data.buybackCommitmentDateJalali,
+      buybackAlarmDaysBefore: buybackCheck.data.buybackAlarmDaysBefore,
       notes: typeof raw.notes === 'string' ? raw.notes.trim().slice(0, 500) : '',
     },
   };
@@ -2011,5 +2054,371 @@ export function computeAllProjectsSalesOverview(params: {
     revenueByCurrency: Array.from(revenueMap.entries()).map(
       ([currency, amount]) => ({ currency, amount })
     ),
+  };
+}
+
+export const DEFAULT_BUYBACK_ALARM_DAYS = 14;
+
+export function validateBuybackFields(raw: Record<string, unknown>): {
+  valid: boolean;
+  data?: {
+    buybackCommitmentDateJalali: string;
+    buybackAlarmDaysBefore: number;
+  };
+  error?: string;
+} {
+  const rawCommitment =
+    typeof raw.buybackCommitmentDateJalali === 'string'
+      ? raw.buybackCommitmentDateJalali.trim()
+      : typeof raw.commitmentDateJalali === 'string'
+        ? raw.commitmentDateJalali.trim()
+        : '';
+
+  let buybackCommitmentDateJalali = '';
+  if (rawCommitment) {
+    const parsedCommitment = parseJalaliDate(rawCommitment);
+    if (!parsedCommitment.valid || !parsedCommitment.normalized) {
+      return {
+        valid: false,
+        error:
+          parsedCommitment.error ||
+          'تاریخ تعهد بازخرید باید در قالب معتبر شمسی YYYY/MM/DD باشد.',
+      };
+    }
+    buybackCommitmentDateJalali = parsedCommitment.normalized;
+  }
+
+  const rawAlarmDays =
+    raw.buybackAlarmDaysBefore !== undefined &&
+    raw.buybackAlarmDaysBefore !== null &&
+    raw.buybackAlarmDaysBefore !== ''
+      ? raw.buybackAlarmDaysBefore
+      : raw.alarmDaysBefore;
+
+  let buybackAlarmDaysBefore = DEFAULT_BUYBACK_ALARM_DAYS;
+  if (
+    rawAlarmDays !== undefined &&
+    rawAlarmDays !== null &&
+    rawAlarmDays !== ''
+  ) {
+    const parsedDays = Number(rawAlarmDays);
+    if (
+      !Number.isFinite(parsedDays) ||
+      !Number.isInteger(parsedDays) ||
+      parsedDays < 0 ||
+      parsedDays > 365
+    ) {
+      return {
+        valid: false,
+        error: 'بازه یادآوری تعهد بازخرید باید عددی صحیح بین ۰ تا ۳۶۵ روز باشد.',
+      };
+    }
+    buybackAlarmDaysBefore = parsedDays;
+  }
+
+  return {
+    valid: true,
+    data: {
+      buybackCommitmentDateJalali,
+      buybackAlarmDaysBefore,
+    },
+  };
+}
+
+export type BuybackAlarmState = 'none' | 'upcoming' | 'alarm' | 'due' | 'overdue';
+
+export interface BuybackAlarmStatus {
+  hasCommitment: boolean;
+  state: BuybackAlarmState;
+  daysRemaining: number | null;
+  alarmDaysBefore: number;
+  commitmentDateJalali: string;
+  label: string;
+  isUrgent: boolean;
+}
+
+export function computeBuybackAlarmStatus(params: {
+  commitmentDateJalali?: string | null;
+  alarmDaysBefore?: number | null;
+  todayJalali?: string;
+}): BuybackAlarmStatus {
+  const safeAlarmDays =
+    typeof params.alarmDaysBefore === 'number' &&
+    Number.isFinite(params.alarmDaysBefore) &&
+    params.alarmDaysBefore >= 0
+      ? Math.round(params.alarmDaysBefore)
+      : DEFAULT_BUYBACK_ALARM_DAYS;
+
+  const rawDate = (params.commitmentDateJalali ?? '').trim();
+  if (!rawDate) {
+    return {
+      hasCommitment: false,
+      state: 'none',
+      daysRemaining: null,
+      alarmDaysBefore: safeAlarmDays,
+      commitmentDateJalali: '',
+      label: 'بدون تاریخ تعهد',
+      isUrgent: false,
+    };
+  }
+
+  const parsedTarget = parseJalaliDate(rawDate);
+  if (!parsedTarget.valid || !parsedTarget.normalized) {
+    return {
+      hasCommitment: false,
+      state: 'none',
+      daysRemaining: null,
+      alarmDaysBefore: safeAlarmDays,
+      commitmentDateJalali: '',
+      label: 'تاریخ تعهد نامعتبر',
+      isUrgent: false,
+    };
+  }
+
+  const today = params.todayJalali?.trim() || getTodayJalali();
+  const daysRemaining = diffJalaliDays(today, parsedTarget.normalized);
+  if (daysRemaining === null) {
+    return {
+      hasCommitment: true,
+      state: 'upcoming',
+      daysRemaining: null,
+      alarmDaysBefore: safeAlarmDays,
+      commitmentDateJalali: parsedTarget.normalized,
+      label: `تعهد: ${toPersianDigits(parsedTarget.normalized)}`,
+      isUrgent: false,
+    };
+  }
+
+  if (daysRemaining < 0) {
+    return {
+      hasCommitment: true,
+      state: 'overdue',
+      daysRemaining,
+      alarmDaysBefore: safeAlarmDays,
+      commitmentDateJalali: parsedTarget.normalized,
+      label: `سررسید تعهد گذشته (${toPersianDigits(Math.abs(daysRemaining))} روز)`,
+      isUrgent: true,
+    };
+  }
+  if (daysRemaining === 0) {
+    return {
+      hasCommitment: true,
+      state: 'due',
+      daysRemaining: 0,
+      alarmDaysBefore: safeAlarmDays,
+      commitmentDateJalali: parsedTarget.normalized,
+      label: 'امروز سررسید تعهد بازخرید',
+      isUrgent: true,
+    };
+  }
+  if (daysRemaining <= safeAlarmDays) {
+    return {
+      hasCommitment: true,
+      state: 'alarm',
+      daysRemaining,
+      alarmDaysBefore: safeAlarmDays,
+      commitmentDateJalali: parsedTarget.normalized,
+      label: `هشدار بازخرید (${toPersianDigits(daysRemaining)} روز مانده)`,
+      isUrgent: true,
+    };
+  }
+
+  return {
+    hasCommitment: true,
+    state: 'upcoming',
+    daysRemaining,
+    alarmDaysBefore: safeAlarmDays,
+    commitmentDateJalali: parsedTarget.normalized,
+    label: `${toPersianDigits(daysRemaining)} روز تا تعهد بازخرید`,
+    isUrgent: false,
+  };
+}
+
+export interface UnitSoldPriceSummary {
+  hasActiveSales: boolean;
+  isWholeSold: boolean;
+  soldAmount: number;
+  soldSharesCount: number;
+  soldOrdersCount: number;
+  soldPricePerSqm: number;
+  latestSaleDateJalali: string;
+}
+
+export function computeUnitSoldSummary(
+  unit: Pick<ProjectSaleUnit, 'id' | 'areaSqm' | 'shareEquivalent'>,
+  orders: ProjectSaleOrder[]
+): UnitSoldPriceSummary {
+  const activeForUnit = orders.filter(
+    (o) => o.status === 'active' && o.unitId === unit.id
+  );
+  if (activeForUnit.length === 0) {
+    return {
+      hasActiveSales: false,
+      isWholeSold: false,
+      soldAmount: 0,
+      soldSharesCount: 0,
+      soldOrdersCount: 0,
+      soldPricePerSqm: 0,
+      latestSaleDateJalali: '',
+    };
+  }
+
+  const wholeOrder = activeForUnit.find((o) => o.saleType === 'unit') ?? null;
+  if (wholeOrder) {
+    const soldAmount = Math.max(0, Math.round(wholeOrder.totalAmount || 0));
+    const soldPricePerSqm =
+      unit.areaSqm > 0 ? Math.round(soldAmount / unit.areaSqm) : 0;
+    return {
+      hasActiveSales: true,
+      isWholeSold: true,
+      soldAmount,
+      soldSharesCount: wholeOrder.sharesCount || unit.shareEquivalent,
+      soldOrdersCount: activeForUnit.length,
+      soldPricePerSqm,
+      latestSaleDateJalali: wholeOrder.saleDateJalali || '',
+    };
+  }
+
+  let soldAmount = 0;
+  let soldSharesCount = 0;
+  let latestSaleDateJalali = '';
+  for (const o of activeForUnit) {
+    soldAmount += Math.max(0, Math.round(o.totalAmount || 0));
+    soldSharesCount += Math.max(0, o.sharesCount || 0);
+    if (
+      o.saleDateJalali &&
+      (!latestSaleDateJalali || o.saleDateJalali > latestSaleDateJalali)
+    ) {
+      latestSaleDateJalali = o.saleDateJalali;
+    }
+  }
+
+  const areaPerShare =
+    unit.areaSqm > 0 && unit.shareEquivalent > 0
+      ? unit.areaSqm / unit.shareEquivalent
+      : 1;
+  const soldArea = soldSharesCount * areaPerShare;
+  const soldPricePerSqm =
+    soldArea > 0 ? Math.round(soldAmount / soldArea) : 0;
+
+  return {
+    hasActiveSales: true,
+    isWholeSold: false,
+    soldAmount,
+    soldSharesCount,
+    soldOrdersCount: activeForUnit.length,
+    soldPricePerSqm,
+    latestSaleDateJalali,
+  };
+}
+
+export function validateSellQueueInput(raw: Record<string, unknown>): {
+  valid: boolean;
+  data?: {
+    sourceOrderId: number | null;
+    unitId: number | null;
+    sharesCount: number;
+    askingPricePerSqm: number;
+    askingTotalPrice: number;
+    commitmentDateJalali: string;
+    alarmDaysBefore: number;
+    status: ProjectSellQueueStatus;
+    requestedDateJalali: string;
+    notes: string;
+  };
+  error?: string;
+} {
+  const sharesCount = Number(raw.sharesCount);
+  if (!Number.isInteger(sharesCount) || sharesCount < 1) {
+    return {
+      valid: false,
+      error: 'تعداد سهم برای فروش باید عدد صحیح بزرگ‌تر از صفر باشد.',
+    };
+  }
+
+  let sourceOrderId: number | null = null;
+  if (
+    raw.sourceOrderId !== undefined &&
+    raw.sourceOrderId !== null &&
+    raw.sourceOrderId !== ''
+  ) {
+    const parsed = Number(raw.sourceOrderId);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      return { valid: false, error: 'قرارداد مرجع معتبر نیست.' };
+    }
+    sourceOrderId = parsed;
+  }
+
+  let unitId: number | null = null;
+  if (raw.unitId !== undefined && raw.unitId !== null && raw.unitId !== '') {
+    const parsed = Number(raw.unitId);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      return { valid: false, error: 'واحد انتخاب‌شده معتبر نیست.' };
+    }
+    unitId = parsed;
+  }
+
+  const askingPricePerSqm =
+    raw.askingPricePerSqm !== undefined &&
+    raw.askingPricePerSqm !== null &&
+    raw.askingPricePerSqm !== ''
+      ? Number(raw.askingPricePerSqm)
+      : 0;
+  if (!Number.isFinite(askingPricePerSqm) || askingPricePerSqm < 0) {
+    return { valid: false, error: 'قیمت پیشنهادی هر متر معتبر نیست.' };
+  }
+
+  const askingTotalPrice =
+    raw.askingTotalPrice !== undefined &&
+    raw.askingTotalPrice !== null &&
+    raw.askingTotalPrice !== ''
+      ? Number(raw.askingTotalPrice)
+      : 0;
+  if (!Number.isFinite(askingTotalPrice) || askingTotalPrice < 0) {
+    return { valid: false, error: 'مبلغ کل پیشنهادی معتبر نیست.' };
+  }
+
+  const buybackCheck = validateBuybackFields({
+    commitmentDateJalali: raw.commitmentDateJalali,
+    alarmDaysBefore: raw.alarmDaysBefore,
+  });
+  if (!buybackCheck.valid || !buybackCheck.data) {
+    return { valid: false, error: buybackCheck.error };
+  }
+
+  const rawDate =
+    typeof raw.requestedDateJalali === 'string' && raw.requestedDateJalali.trim()
+      ? raw.requestedDateJalali.trim()
+      : getTodayJalali();
+  const parsedDate = parseJalaliDate(rawDate);
+  if (!parsedDate.valid || !parsedDate.normalized) {
+    return {
+      valid: false,
+      error: parsedDate.error || 'تاریخ ثبت درخواست فروش معتبر نیست.',
+    };
+  }
+
+  const status: ProjectSellQueueStatus =
+    raw.status === 'waiting' ||
+    raw.status === 'matched' ||
+    raw.status === 'sold' ||
+    raw.status === 'canceled'
+      ? raw.status
+      : 'waiting';
+
+  return {
+    valid: true,
+    data: {
+      sourceOrderId,
+      unitId,
+      sharesCount,
+      askingPricePerSqm: Math.round(askingPricePerSqm),
+      askingTotalPrice: Math.round(askingTotalPrice),
+      commitmentDateJalali: buybackCheck.data.buybackCommitmentDateJalali,
+      alarmDaysBefore: buybackCheck.data.buybackAlarmDaysBefore,
+      status,
+      requestedDateJalali: parsedDate.normalized,
+      notes: typeof raw.notes === 'string' ? raw.notes.trim().slice(0, 500) : '',
+    },
   };
 }

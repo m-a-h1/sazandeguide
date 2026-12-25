@@ -5,6 +5,7 @@ import {
   TreasuryValidationError,
 } from '../../../../db/treasuryRepo';
 import { handleRouteError, requireAuth } from '../../../../lib/serverAuth';
+import { syncTreasuryCheckAlarmsForBuilder } from '../../../../lib/treasuryCheckAlerts';
 import { validateCheckInput } from '../../../../utils/treasury';
 
 export const runtime = 'nodejs';
@@ -17,6 +18,7 @@ export async function GET(request: NextRequest) {
   if (response || !auth) return response!;
 
   try {
+    void syncTreasuryCheckAlarmsForBuilder(auth.dbUserId).catch(() => {});
     const data = await getTreasuryDataForUser(auth.dbUserId);
     return NextResponse.json({
       cashBalance: data.cashBalance,
@@ -52,6 +54,7 @@ export async function POST(request: NextRequest) {
     }
 
     const result = await createTreasuryCheck(auth.dbUserId, checked.data);
+    void syncTreasuryCheckAlarmsForBuilder(auth.dbUserId, { force: true }).catch(() => {});
     return NextResponse.json(result, { status: 201 });
   } catch (error) {
     if (error instanceof TreasuryValidationError) {

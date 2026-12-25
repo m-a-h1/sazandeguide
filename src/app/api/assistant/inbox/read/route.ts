@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 
 export async function PATCH(request: NextRequest) {
   const { auth, response } = await requireAuth(request, {
-    anyOfSections: ['build_process'],
+    anyOfSections: ['build_process', 'treasury'],
   });
   if (response || !auth) return response!;
 

@@ -18,6 +18,7 @@ import { formatCurrencyValue, parseStrictNumericInput } from '../utils/pricing';
 import {
   CHECK_DIRECTION_OPTIONS,
   CHECK_STATUS_OPTIONS,
+  DEFAULT_ISSUED_CHECK_ALARM_DAYS,
   validateCheckInput,
 } from '../utils/treasury';
 import { PriceNumberInput } from './PriceNumberInput';
@@ -74,6 +75,9 @@ export function CheckFormModal({
   const [settlementDateJalali, setSettlementDateJalali] = useState('');
   const [transferredTo, setTransferredTo] = useState('');
   const [description, setDescription] = useState('');
+  const [alarmDaysBefore, setAlarmDaysBefore] = useState(
+    String(DEFAULT_ISSUED_CHECK_ALARM_DAYS)
+  );
 
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -113,6 +117,13 @@ export function CheckFormModal({
       setSettlementDateJalali(initialCheck.settlementDateJalali || today);
       setTransferredTo(initialCheck.transferredTo);
       setDescription(initialCheck.description);
+      setAlarmDaysBefore(
+        String(
+          typeof initialCheck.alarmDaysBefore === 'number'
+            ? initialCheck.alarmDaysBefore
+            : DEFAULT_ISSUED_CHECK_ALARM_DAYS
+        )
+      );
     } else {
       const defaultAcc = safeBankAccounts[0] ?? null;
       setDirection('issued');
@@ -129,6 +140,7 @@ export function CheckFormModal({
       setSettlementDateJalali(today);
       setTransferredTo('');
       setDescription('');
+      setAlarmDaysBefore(String(DEFAULT_ISSUED_CHECK_ALARM_DAYS));
     }
   }, [open, initialCheck, counterparties, bankAccounts]);
 
@@ -201,6 +213,13 @@ export function CheckFormModal({
       status,
       transferredTo,
       description,
+      alarmDaysBefore:
+        direction === 'issued'
+          ? Number(normalizeDigits(alarmDaysBefore.trim() || String(DEFAULT_ISSUED_CHECK_ALARM_DAYS)))
+          : 0,
+      linkedOrderId: initialCheck?.linkedOrderId ?? null,
+      linkedStepId: initialCheck?.linkedStepId ?? null,
+      sourceType: initialCheck?.sourceType ?? 'manual',
     });
 
     if (!validation.valid || !validation.data) {
@@ -479,6 +498,54 @@ export function CheckFormModal({
               </select>
             </div>
           </div>
+
+          {direction === 'issued' ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <label
+                    htmlFor="chk-alarm-days"
+                    className="block text-xs font-semibold text-amber-950"
+                  >
+                    یادآوری قبل از سررسید چک خروجی (روز)
+                  </label>
+                  <p className="mt-0.5 text-[11px] text-amber-900">
+                    پیش‌فرض ۱۴ روز (۲ هفته) قبل از سررسید؛ در روز سررسید پیام تأیید تغییر موجودی به مدیر و حسابدار ارسال می‌شود.
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    id="chk-alarm-days"
+                    type="text"
+                    inputMode="numeric"
+                    value={alarmDaysBefore}
+                    onChange={(e) =>
+                      setAlarmDaysBefore(normalizeDigits(e.target.value))
+                    }
+                    className="w-16 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-center text-xs font-bold text-slate-900 tabular-nums focus:border-amber-700 focus:outline-none"
+                  />
+                  {[7, 14, 30].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setAlarmDaysBefore(String(d))}
+                      className={`rounded-md border px-2 py-1 text-[11px] font-semibold tabular-nums ${
+                        alarmDaysBefore === String(d)
+                          ? 'border-amber-700 bg-amber-700 text-white'
+                          : 'border-amber-300 bg-white text-amber-900 hover:bg-amber-100'
+                      }`}
+                    >
+                      {d.toLocaleString('fa-IR')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-lg border border-sky-200 bg-sky-50/60 px-3.5 py-2.5 text-[11px] text-sky-950">
+              هشدار چک دریافتی (ورودی) دقیقاً در روز سررسید فعال می‌شود و پس از تأیید مدیر یا حسابدار در چت شناور به موجودی کل خزانه اضافه خواهد شد.
+            </div>
+          )}
 
           {status === 'cleared' && (
             <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3.5">

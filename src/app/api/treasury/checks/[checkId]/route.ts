@@ -11,6 +11,11 @@ import {
   parsePositiveIntId,
   requireAuth,
 } from '../../../../../lib/serverAuth';
+import {
+  closeCheckConfirmationMessagesForAll,
+  syncLinkedSaleStepCheckStatus,
+  syncTreasuryCheckAlarmsForBuilder,
+} from '../../../../../lib/treasuryCheckAlerts';
 import { validateCheckInput } from '../../../../../utils/treasury';
 
 export const runtime = 'nodejs';
@@ -94,6 +99,20 @@ export async function PATCH(
           : existing.transferredTo,
       description:
         raw.description !== undefined ? raw.description : existing.description,
+      alarmDaysBefore:
+        raw.alarmDaysBefore !== undefined
+          ? raw.alarmDaysBefore
+          : existing.alarmDaysBefore,
+      linkedOrderId:
+        raw.linkedOrderId !== undefined
+          ? raw.linkedOrderId
+          : existing.linkedOrderId,
+      linkedStepId:
+        raw.linkedStepId !== undefined
+          ? raw.linkedStepId
+          : existing.linkedStepId,
+      sourceType:
+        raw.sourceType !== undefined ? raw.sourceType : existing.sourceType,
     };
 
     const checked = validateCheckInput(merged);
@@ -107,8 +126,30 @@ export async function PATCH(
     const result = await updateTreasuryCheck(
       auth.dbUserId,
       checkId,
-      checked.data
+      checked.data,
+      { actorName: auth.displayName || auth.username || '' }
     );
+    await syncLinkedSaleStepCheckStatus({
+      builderId: auth.dbUserId,
+      check: result.check,
+    }).catch(() => {});
+    if (result.check.status === 'cleared' || result.check.status === 'canceled') {
+      await closeCheckConfirmationMessagesForAll({
+        builderId: auth.dbUserId,
+        checkId: result.check.id,
+        approvalStatus: result.check.status === 'cleared' ? 'approved' : 'rejected',
+        resolutionStatus: result.check.status === 'cleared' ? 'answered' : 'dismissed',
+        note:
+          result.check.status === 'cleared'
+            ? 'چک از بخش خزانه‌داری پاس شد و در موجودی اعمال گردید.'
+            : 'چک باطل شد.',
+        actorName: auth.displayName || auth.username || 'کاربر',
+      }).catch(() => {});
+    } else if (result.check.status === 'pending') {
+      void syncTreasuryCheckAlarmsForBuilder(auth.dbUserId, { force: true }).catch(
+        () => {}
+      );
+    }
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof TreasuryNotFoundError) {

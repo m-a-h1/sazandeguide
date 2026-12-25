@@ -11,6 +11,7 @@ import {
   ChevronUp,
   Edit3,
   FileText,
+  History,
   Image as ImageIcon,
   Landmark,
   Plus,
@@ -34,7 +35,6 @@ import type {
 } from '../types/app';
 import {
   compareJalaliDates,
-  diffJalaliDays,
   formatJalaliDisplay,
   getTodayJalali,
   isJalaliInRange,
@@ -45,6 +45,7 @@ import {
   buildSupplierSummaries,
   buildUpcomingObligations,
   CHECK_STATUS_OPTIONS,
+  computeCheckAlarmStatus,
   computeInvoiceSummary,
   getCheckDirectionLabel,
   getCheckStatusLabel,
@@ -59,6 +60,7 @@ import { CheckStatusModal } from './CheckStatusModal';
 import { ImageLightboxModal } from './ImageLightboxModal';
 import { InvoiceFormModal } from './InvoiceFormModal';
 import { InvoicePaymentModal } from './InvoicePaymentModal';
+import { BalanceLogPanel } from './BalanceLogPanel';
 import { TreasuryCashBalanceModal } from './TreasuryCashBalanceModal';
 
 export type TreasuryTab =
@@ -66,7 +68,8 @@ export type TreasuryTab =
   | 'accounts'
   | 'checks'
   | 'invoices'
-  | 'trail';
+  | 'trail'
+  | 'balance_log';
 
 interface TreasuryViewProps {
   externalCheckModalNonce?: number;
@@ -246,6 +249,7 @@ export function TreasuryView({
     let pendingReceivedSum = 0;
     let pendingReceivedCount = 0;
     let urgentChecksCount = 0;
+    let dueChecksConfirmationCount = 0;
 
     for (const c of checks) {
       if (c.status !== 'pending') continue;
@@ -256,8 +260,9 @@ export function TreasuryView({
         pendingReceivedSum += c.amount;
         pendingReceivedCount += 1;
       }
-      const d = diffJalaliDays(todayJalali, c.dueDateJalali);
-      if (d !== null && d <= 3) urgentChecksCount += 1;
+      const alarm = computeCheckAlarmStatus(c, todayJalali);
+      if (alarm.isAlarm) urgentChecksCount += 1;
+      if (alarm.needsConfirmation) dueChecksConfirmationCount += 1;
     }
 
     let totalOutstandingInvoices = 0;
@@ -285,6 +290,7 @@ export function TreasuryView({
       pendingReceivedSum,
       pendingReceivedCount,
       urgentChecksCount,
+      dueChecksConfirmationCount,
       totalOutstandingInvoices,
       openInvoicesCount,
       overdueInvoicesCount,
@@ -708,6 +714,30 @@ export function TreasuryView({
         </div>
       </div>
 
+      {kpis.urgentChecksCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+          <div className="flex items-center gap-2 font-medium">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
+            <span>
+              {formatNumberFa(kpis.urgentChecksCount)} چک در بازه هشدار یا سررسید قرار دارد.
+              {kpis.dueChecksConfirmationCount > 0 && (
+                <>
+                  {' '}
+                  ({formatNumberFa(kpis.dueChecksConfirmationCount)} چک سررسید شده منتظر تأیید اعمال در موجودی از طریق چت جزیره برای مدیر/حسابدار است.)
+                </>
+              )}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setTab('checks')}
+            className="rounded-lg bg-amber-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-800 cursor-pointer"
+          >
+            مشاهده چک‌ها
+          </button>
+        </div>
+      )}
+
       {/* Sub-navigation Tabs */}
       <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200">
         {(
@@ -742,11 +772,17 @@ export function TreasuryView({
               icon: Users,
               count: supplierSummaries.length,
             },
+            {
+              id: 'balance_log',
+              label: 'گزارش تغییرات موجودی',
+              icon: History,
+              count: null,
+            },
           ] as Array<{
             id: TreasuryTab;
             label: string;
             icon: React.ComponentType<{ className?: string }>;
-            count: number;
+            count: number | null;
           }>
         ).map((item) => {
           const Icon = item.icon;
@@ -764,9 +800,11 @@ export function TreasuryView({
             >
               <Icon className="h-4 w-4" />
               <span>{item.label}</span>
-              <span className="text-[11px] text-slate-400 tabular-nums">
-                ({formatNumberFa(item.count)})
-              </span>
+              {item.count !== null && (
+                <span className="text-[11px] text-slate-400 tabular-nums">
+                  ({formatNumberFa(item.count)})
+                </span>
+              )}
             </button>
           );
         })}
@@ -1388,10 +1426,7 @@ export function TreasuryView({
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {filteredChecks.map((chk) => {
-                      const days =
-                        chk.status === 'pending'
-                          ? diffJalaliDays(todayJalali, chk.dueDateJalali)
-                          : null;
+                      const alarm = computeCheckAlarmStatus(chk, todayJalali);
                       return (
                         <tr key={chk.id} className="hover:bg-slate-50/70">
                           <td className="px-3.5 py-3 tabular-nums">
@@ -1401,6 +1436,11 @@ export function TreasuryView({
                             {chk.sayadId && (
                               <div className="mt-0.5 text-[11px] text-slate-500">
                                 صیادی: {chk.sayadId}
+                              </div>
+                            )}
+                            {chk.linkedOrderId && (
+                              <div className="mt-0.5 inline-flex items-center rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-900">
+                                متصل به قرارداد فروش #{chk.linkedOrderId.toLocaleString('fa-IR')}
                               </div>
                             )}
                           </td>
@@ -1446,15 +1486,24 @@ export function TreasuryView({
                             <div className="mt-0.5 text-[11px] text-slate-500">
                               صدور: {formatJalaliDisplay(chk.issueDateJalali)}
                             </div>
-                            {days !== null && days <= 3 && (
+                            {alarm.isAlarm && (
                               <div
-                                className={`mt-0.5 text-[11px] font-semibold ${
-                                  days < 0 ? 'text-rose-800' : 'text-amber-800'
+                                className={`mt-0.5 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                  alarm.state === 'overdue'
+                                    ? 'bg-rose-100 text-rose-900'
+                                    : 'bg-amber-100 text-amber-950'
                                 }`}
                               >
-                                {formatDueCountdown(days)}
+                                {alarm.label}
                               </div>
                             )}
+                            {!alarm.isAlarm &&
+                              chk.status === 'pending' &&
+                              chk.direction === 'issued' && (
+                                <div className="mt-0.5 text-[10px] text-slate-500">
+                                  هشدار: {alarm.alarmDaysBefore.toLocaleString('fa-IR')} روز قبل
+                                </div>
+                              )}
                           </td>
 
                           <td className="px-3.5 py-3 font-extrabold text-slate-900 tabular-nums whitespace-nowrap">
@@ -2297,6 +2346,14 @@ export function TreasuryView({
             </div>
           </div>
         </div>
+      )}
+
+      {tab === 'balance_log' && (
+        <BalanceLogPanel
+          currency={builderCurrency}
+          bankAccounts={bankAccounts}
+          cashBalance={cashBalance}
+        />
       )}
 
       {/* Modals */}

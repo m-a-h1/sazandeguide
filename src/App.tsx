@@ -848,12 +848,19 @@ function MainWorkspaceShell() {
         <AdminPushPromptHost />
       )}
 
-      {allowedSections.includes('build_process') &&
+      {(allowedSections.includes('build_process') ||
+        allowedSections.includes('treasury')) &&
         user?.actorType !== 'superadmin' && (
           <ExecutiveAssistantWidget
             activeProjectId={activeProjectId}
             projects={projects}
-            onOpenBuildProcessPage={() => handleNavClick('build_process')}
+            onOpenBuildProcessPage={() =>
+              handleNavClick(
+                allowedSections.includes('build_process')
+                  ? 'build_process'
+                  : 'treasury'
+              )
+            }
           />
         )}
     </div>

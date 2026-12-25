@@ -28,6 +28,8 @@ export interface ProjectShareOrderDoc {
   treasurySyncedAmount?: number;
   treasuryTransactionId?: number | null;
   saleDateJalali: string;
+  buybackCommitmentDateJalali?: string;
+  buybackAlarmDaysBefore?: number;
   status: ProjectSaleOrderStatus;
   notes: string;
   createdAt: Date;
@@ -49,6 +51,13 @@ const PaymentStepSubSchema = new Schema<ProjectSalePaymentStep>(
     bankAccountName: { type: String, default: '' },
     treasuryTransactionId: { type: Number, default: null },
     treasurySyncedAmount: { type: Number, default: 0 },
+    paymentMethod: {
+      type: String,
+      enum: ['cash', 'bank_transfer', 'check'],
+      default: 'bank_transfer',
+    },
+    checkNumber: { type: String, default: '' },
+    linkedCheckId: { type: Number, default: null },
   },
   { _id: false }
 );
@@ -80,6 +89,8 @@ const ProjectShareOrderSchema = new Schema<ProjectShareOrderDoc>(
     treasurySyncedAmount: { type: Number, default: 0 },
     treasuryTransactionId: { type: Number, default: null },
     saleDateJalali: { type: String, required: true },
+    buybackCommitmentDateJalali: { type: String, default: '' },
+    buybackAlarmDaysBefore: { type: Number, default: 14 },
     status: {
       type: String,
       enum: ['active', 'canceled'],

@@ -3,7 +3,9 @@ import {
   cancelProjectSaleOrder,
   completeProjectSaleOrderStep,
   createProjectSaleOrder,
+  deleteProjectSaleOrder,
   mapSalesRepoError,
+  updateProjectSaleOrderContract,
   updateProjectSaleOrderPayment,
 } from '../../../../db/projectSalesRepo';
 import {
@@ -11,6 +13,7 @@ import {
   parsePositiveIntId,
   requireAuth,
 } from '../../../../lib/serverAuth';
+import { syncTreasuryCheckAlarmsForBuilder } from '../../../../lib/treasuryCheckAlerts';
 import type { ProjectSalePaymentStatus } from '../../../../types/app';
 
 export const runtime = 'nodejs';
@@ -85,6 +88,9 @@ export async function POST(request: NextRequest) {
       bankAccountId,
     });
 
+    void syncTreasuryCheckAlarmsForBuilder(auth.dbUserId, { force: true }).catch(
+      () => {}
+    );
     return NextResponse.json(result, { status: 201 });
   } catch (error) {
     const mapped = mapSalesRepoError(error);
@@ -127,6 +133,7 @@ export async function PATCH(request: NextRequest) {
         builderId: auth.dbUserId,
         projectId,
         orderId,
+        actorName: auth.displayName || auth.username || '',
       });
       return NextResponse.json(result);
     }
@@ -160,6 +167,40 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ order });
     }
 
+    if (obj.action === 'edit_contract') {
+      const buyerId =
+        obj.buyerId !== undefined && obj.buyerId !== null && obj.buyerId !== ''
+          ? parsePositiveIntId(String(obj.buyerId))
+          : null;
+      const counterpartyId =
+        obj.counterpartyId !== undefined &&
+        obj.counterpartyId !== null &&
+        obj.counterpartyId !== ''
+          ? parsePositiveIntId(String(obj.counterpartyId))
+          : null;
+      const fallbackPhone =
+        typeof obj.fallbackPhone === 'string'
+          ? obj.fallbackPhone
+          : typeof obj.buyerPhone === 'string'
+            ? obj.buyerPhone
+            : null;
+      const result = await updateProjectSaleOrderContract({
+        builderId: auth.dbUserId,
+        projectId,
+        orderId,
+        rawInput: obj,
+        buyerId,
+        counterpartyId,
+        fallbackPhone,
+        bankAccountId,
+        actorName: auth.displayName || auth.username || '',
+      });
+      void syncTreasuryCheckAlarmsForBuilder(auth.dbUserId, { force: true }).catch(
+        () => {}
+      );
+      return NextResponse.json(result);
+    }
+
     const paymentStatus: ProjectSalePaymentStatus =
       obj.paymentStatus === 'paid' ||
       obj.paymentStatus === 'partial' ||
@@ -179,7 +220,11 @@ export async function PATCH(request: NextRequest) {
         : undefined,
       notes: typeof obj.notes === 'string' ? obj.notes : undefined,
       bankAccountId,
+      actorName: auth.displayName || auth.username || '',
     });
+    void syncTreasuryCheckAlarmsForBuilder(auth.dbUserId, { force: true }).catch(
+      () => {}
+    );
     return NextResponse.json({ order });
   } catch (error) {
     const mapped = mapSalesRepoError(error);
@@ -190,5 +235,49 @@ export async function PATCH(request: NextRequest) {
       );
     }
     return handleRouteError(error, 'به‌روزرسانی قرارداد انجام نشد.');
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  const { auth, response } = await requireAuth(request, {
+    anyOfSections: ['project_sales'],
+  });
+  if (response || !auth) return response!;
+
+  try {
+    const body = await request.json().catch(() => null);
+    const obj = (body && typeof body === 'object' ? body : {}) as Record<
+      string,
+      unknown
+    >;
+    const projectId = parsePositiveIntId(
+      String(obj.projectId ?? request.nextUrl.searchParams.get('projectId') ?? '')
+    );
+    const orderId = parsePositiveIntId(
+      String(obj.orderId ?? request.nextUrl.searchParams.get('orderId') ?? '')
+    );
+    if (!projectId || !orderId) {
+      return NextResponse.json(
+        { error: 'شناسه پروژه یا قرارداد نامعتبر است.' },
+        { status: 400 }
+      );
+    }
+
+    const result = await deleteProjectSaleOrder({
+      builderId: auth.dbUserId,
+      projectId,
+      orderId,
+      actorName: auth.displayName || auth.username || '',
+    });
+    return NextResponse.json(result);
+  } catch (error) {
+    const mapped = mapSalesRepoError(error);
+    if (mapped) {
+      return NextResponse.json(
+        { error: mapped.message },
+        { status: mapped.status }
+      );
+    }
+    return handleRouteError(error, 'حذف قرارداد انجام نشد.');
   }
 }
